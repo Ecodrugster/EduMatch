@@ -5,5 +5,7 @@ frontend/dist/
 .env
 backend/.env
 *.exe
+backend/api
+backend/app
 .neon
 .env.local
