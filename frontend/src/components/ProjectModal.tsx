@@ -109,15 +109,19 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({ isOpen, onClose, onS
 
   const handleAddRequirement = (roleIdx: number) => {
     const defaultSkillId = availableSkills.length > 0 ? availableSkills[0].id : 1;
-    setRoles(prev => {
-      const copy = [...prev];
-      copy[roleIdx].requirements.push({
-        skill_id: defaultSkillId,
-        min_level: 3,
-        weight: 2,
-      });
-      return copy;
-    });
+    setRoles(prev =>
+      prev.map((role, idx) =>
+        idx === roleIdx
+          ? {
+              ...role,
+              requirements: [
+                ...role.requirements,
+                { skill_id: defaultSkillId, min_level: 3, weight: 2 },
+              ],
+            }
+          : role
+      )
+    );
   };
 
   const handleRemoveRequirement = (roleIdx: number, reqIdx: number) => {

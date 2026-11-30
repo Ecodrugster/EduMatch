@@ -83,6 +83,26 @@ func (h *SmartMatchingHandler) GetProjectRoles(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"roles": roles})
 }
 
+func parseScoreWeights(c *gin.Context) service.ScoreWeights {
+	w := service.DefaultScoreWeights()
+	if raw := c.Query("wSkills"); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			w.Skills = v
+		}
+	}
+	if raw := c.Query("wTime"); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			w.Time = v
+		}
+	}
+	if raw := c.Query("wRel"); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			w.Reliability = v
+		}
+	}
+	return w
+}
+
 // GET /api/roles/:id/candidates
 func (h *SmartMatchingHandler) GetRoleCandidates(c *gin.Context) {
 	roleID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -91,7 +111,8 @@ func (h *SmartMatchingHandler) GetRoleCandidates(c *gin.Context) {
 		return
 	}
 
-	candidates, err := h.svc.GetRoleCandidates(c.Request.Context(), roleID)
+	weights := parseScoreWeights(c)
+	candidates, err := h.svc.GetRoleCandidatesWithWeights(c.Request.Context(), roleID, weights)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -112,7 +133,8 @@ func (h *SmartMatchingHandler) GetTeamVariants(c *gin.Context) {
 		return
 	}
 
-	variants, errMsg, err := h.svc.BuildTeamVariants(c.Request.Context(), projectID, 4, 3)
+	weights := parseScoreWeights(c)
+	variants, errMsg, err := h.svc.BuildTeamVariantsWithWeights(c.Request.Context(), projectID, 4, 3, weights)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

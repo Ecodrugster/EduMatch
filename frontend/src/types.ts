@@ -141,3 +141,23 @@ export interface UserProfileDetail {
   skills: UserSkill[];
   track_record: ProjectTrackRecord[];
 }
+
+export interface Invite {
+  id: number;
+  role_id: number;
+  role_title?: string;
+  project_id?: number;
+  project_title?: string;
+  user_id: number;
+  username?: string;
+  avatar_url?: string;
+  direction: 'invite' | 'apply';
+  status: 'pending' | 'accepted' | 'rejected' | 'canceled';
+  created_at?: string;
+}
+
+export interface ScoreWeights {
+  skills: number;
+  time: number;
+  reliability: number;
+}

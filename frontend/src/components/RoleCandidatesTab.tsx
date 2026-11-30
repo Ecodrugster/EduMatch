@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchProjectRoles, fetchRoleCandidates, sendRoleInvite } from '../api/smartMatching';
-import { ProjectRole, Candidate } from '../types';
+import { ProjectRole, Candidate, ScoreWeights } from '../types';
 import { useToast } from './ToastProvider';
 
 interface RoleCandidatesTabProps {
@@ -9,11 +9,18 @@ interface RoleCandidatesTabProps {
   isOwner: boolean;
 }
 
+const WEIGHT_PRESETS: { label: string; weights: ScoreWeights }[] = [
+  { label: 'Стандарт (60/20/20)', weights: { skills: 0.6, time: 0.2, reliability: 0.2 } },
+  { label: 'Дедлайн (20/60/20)', weights: { skills: 0.2, time: 0.6, reliability: 0.2 } },
+  { label: 'Надёжность (40/20/40)', weights: { skills: 0.4, time: 0.2, reliability: 0.4 } },
+];
+
 export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId, isOwner }) => {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
   const [invitedUserIds, setInvitedUserIds] = useState<Set<number>>(new Set());
+  const [weights, setWeights] = useState<ScoreWeights>({ skills: 0.6, time: 0.2, reliability: 0.2 });
 
   // 1. Fetch project roles
   const { data: roles = [], isLoading: isLoadingRoles } = useQuery<ProjectRole[]>({
@@ -35,12 +42,16 @@ export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId,
   const {
     data: candidates = [],
     isLoading: isLoadingCandidates,
-    refetch,
   } = useQuery<Candidate[]>({
-    queryKey: ['roleCandidates', activeRole?.id],
-    queryFn: () => fetchRoleCandidates(activeRole.id),
+    queryKey: ['roleCandidates', activeRole?.id, weights.skills, weights.time, weights.reliability],
+    queryFn: () => fetchRoleCandidates(activeRole.id, weights),
     enabled: Boolean(activeRole?.id),
   });
+
+  const weightSum = weights.skills + weights.time + weights.reliability || 1;
+  const pctSkills = Math.round((weights.skills / weightSum) * 100);
+  const pctTime = Math.round((weights.time / weightSum) * 100);
+  const pctRel = Math.max(0, 100 - pctSkills - pctTime);
 
   // 3. Invite mutation
   const inviteMutation = useMutation({
@@ -141,6 +152,65 @@ export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId,
         </div>
       )}
 
+      {/* Custom Formula Weights Panel (Bonus) */}
+      <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+            Веса формулы подбора (Навыки {pctSkills}% / Время {pctTime}% / Надёжность {pctRel}%)
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {WEIGHT_PRESETS.map(preset => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => setWeights(preset.weights)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-gray-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-cyan-500 hover:text-cyan-600 transition-colors cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-500 dark:text-slate-400">Навыки ({pctSkills}%)</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.1"
+              value={weights.skills}
+              onChange={e => setWeights(w => ({ ...w, skills: Number(e.target.value) }))}
+              className="accent-cyan-600 cursor-pointer"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-500 dark:text-slate-400">Время ({pctTime}%)</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.1"
+              value={weights.time}
+              onChange={e => setWeights(w => ({ ...w, time: Number(e.target.value) }))}
+              className="accent-emerald-600 cursor-pointer"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-500 dark:text-slate-400">Надёжность ({pctRel}%)</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.1"
+              value={weights.reliability}
+              onChange={e => setWeights(w => ({ ...w, reliability: Number(e.target.value) }))}
+              className="accent-purple-600 cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+
       {/* Candidates List */}
       {isLoadingCandidates ? (
         <div className="flex justify-center items-center py-12">
@@ -214,7 +284,7 @@ export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId,
                   {/* 3 Sub-scores breakdown */}
                   <div className="bg-gray-50 dark:bg-gray-900/60 p-3 rounded-lg mb-4 text-xs flex flex-col gap-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-gray-500 dark:text-gray-400 font-medium">Навыки (вес 60%):</span>
+                      <span className="text-gray-500 dark:text-gray-400 font-medium">Навыки (вес {pctSkills}%):</span>
                       <div className="flex items-center gap-2">
                         <div className="w-24 bg-gray-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden">
                           <div
@@ -229,7 +299,7 @@ export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId,
                     </div>
 
                     <div className="flex items-center justify-between">
-                      <span className="text-gray-500 dark:text-gray-400 font-medium">Часы (вес 20%):</span>
+                      <span className="text-gray-500 dark:text-gray-400 font-medium">Часы (вес {pctTime}%):</span>
                       <div className="flex items-center gap-2">
                         <div className="w-24 bg-gray-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden">
                           <div
@@ -244,7 +314,7 @@ export const RoleCandidatesTab: React.FC<RoleCandidatesTabProps> = ({ projectId,
                     </div>
 
                     <div className="flex items-center justify-between">
-                      <span className="text-gray-500 dark:text-gray-400 font-medium">Надёжность (вес 20%):</span>
+                      <span className="text-gray-500 dark:text-gray-400 font-medium">Надёжность (вес {pctRel}%):</span>
                       <div className="flex items-center gap-2">
                         <div className="w-24 bg-gray-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden">
                           <div
