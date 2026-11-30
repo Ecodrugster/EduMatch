@@ -7,6 +7,8 @@ import {
   TeamMember,
   PeerReview,
   UserProfileDetail,
+  Invite,
+  ScoreWeights,
 } from '../types';
 
 export const fetchSkills = async (): Promise<Skill[]> => {
@@ -19,13 +21,22 @@ export const fetchProjectRoles = async (projectId: number): Promise<ProjectRole[
   return response.data.roles || [];
 };
 
-export const fetchRoleCandidates = async (roleId: number): Promise<Candidate[]> => {
-  const response = await axiosInstance.get(`/api/roles/${roleId}/candidates`);
+export const fetchRoleCandidates = async (roleId: number, weights?: ScoreWeights): Promise<Candidate[]> => {
+  const params = weights
+    ? { wSkills: weights.skills, wTime: weights.time, wRel: weights.reliability }
+    : undefined;
+  const response = await axiosInstance.get(`/api/roles/${roleId}/candidates`, { params });
   return response.data.candidates || [];
 };
 
-export const fetchTeamVariants = async (projectId: number): Promise<{ error: string | null; variants: TeamVariant[] }> => {
-  const response = await axiosInstance.get(`/api/projects/${projectId}/team-variants`);
+export const fetchTeamVariants = async (
+  projectId: number,
+  weights?: ScoreWeights
+): Promise<{ error: string | null; variants: TeamVariant[] }> => {
+  const params = weights
+    ? { wSkills: weights.skills, wTime: weights.time, wRel: weights.reliability }
+    : undefined;
+  const response = await axiosInstance.get(`/api/projects/${projectId}/team-variants`, { params });
   return response.data;
 };
 
@@ -35,6 +46,16 @@ export const sendRoleInvite = async (roleId: number, userId: number, direction: 
     direction,
   });
   return response.data;
+};
+
+export const fetchRoleInvites = async (roleId: number): Promise<Invite[]> => {
+  const response = await axiosInstance.get(`/api/roles/${roleId}/invites`);
+  return response.data.invites || [];
+};
+
+export const fetchMyInvites = async (): Promise<Invite[]> => {
+  const response = await axiosInstance.get('/api/invites/my');
+  return response.data.invites || [];
 };
 
 export const acceptInvite = async (inviteId: number) => {

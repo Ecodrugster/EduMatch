@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchProfile, updateProfile, uploadAvatar, UserProfile } from '../api/profile';
 import { fetchMyProjects } from '../api/projects';
-import { fetchUserProfileDetail } from '../api/smartMatching';
+import { fetchUserProfileDetail, fetchMyInvites, acceptInvite } from '../api/smartMatching';
 import { useAuth } from '../context/AuthContext';
-import { Project, UserProfileDetail } from '../types';
+import { Project, UserProfileDetail, Invite } from '../types';
 import { useToast } from '../components/ToastProvider';
-import { User, Briefcase, Users, CheckCircle, ShieldCheck, Clock, Award } from 'lucide-react';
+import { User, Briefcase, Users, CheckCircle, ShieldCheck, Clock, Award, Mail } from 'lucide-react';
 
 export default function ProfilePage() {
   const { addToast } = useToast();
@@ -30,6 +30,26 @@ export default function ProfilePage() {
   const { data: projects } = useQuery<Project[], Error>({
     queryKey: ['my-projects'],
     queryFn: fetchMyProjects,
+  });
+
+  const { data: myInvites = [] } = useQuery<Invite[]>({
+    queryKey: ['myInvites', userId],
+    queryFn: fetchMyInvites,
+    enabled: Boolean(userId),
+  });
+
+  const acceptInviteMutation = useMutation({
+    mutationFn: acceptInvite,
+    onSuccess: () => {
+      addToast('Приглашение принято! Вы добавлены в команду проекта.', 'success');
+      queryClient.invalidateQueries({ queryKey: ['myInvites', userId] });
+      queryClient.invalidateQueries({ queryKey: ['my-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['projectRoles'] });
+      queryClient.invalidateQueries({ queryKey: ['projectTeam'] });
+    },
+    onError: (err: any) => {
+      addToast(err.response?.data?.error || err.message || 'Ошибка принятия приглашения', 'error');
+    },
   });
 
   useEffect(() => {
@@ -184,6 +204,61 @@ export default function ProfilePage() {
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider mt-0.5">
                   Участие в командах
                 </span>
+              </div>
+            </div>
+          )}
+
+          {/* Incoming Invites Section */}
+          {myInvites.length > 0 && (
+            <div className="my-6 pt-4 border-t border-gray-100 dark:border-gray-800">
+              <div className="flex items-center gap-2 mb-3">
+                <Mail size={18} className="text-cyan-500" />
+                <h3 className="text-base font-bold text-gray-900 dark:text-white m-0">
+                  Приглашения и отклики на роли ({myInvites.filter(i => i.status === 'pending').length} активных)
+                </h3>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {myInvites.map(inv => (
+                  <div
+                    key={inv.id}
+                    className="p-3.5 rounded-xl border border-cyan-200/70 dark:border-cyan-800/60 bg-cyan-50/40 dark:bg-cyan-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <h4 className="text-sm font-bold text-gray-900 dark:text-white m-0">
+                        {inv.project_title || `Проект #${inv.project_id}`}
+                      </h4>
+                      <p className="text-xs text-cyan-700 dark:text-cyan-400 font-semibold m-0">
+                        Роль: {inv.role_title || `Роль #${inv.role_id}`} •{' '}
+                        {inv.direction === 'invite' ? 'Приглашение от автора' : 'Ваш отклик'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {inv.status === 'pending' ? (
+                        <button
+                          onClick={() => acceptInviteMutation.mutate(inv.id)}
+                          disabled={acceptInviteMutation.isPending}
+                          className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {acceptInviteMutation.isPending ? 'Принятие...' : 'Принять приглашение'}
+                        </button>
+                      ) : (
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                            inv.status === 'accepted'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                          }`}
+                        >
+                          {inv.status === 'accepted'
+                            ? '✓ Принято'
+                            : inv.status === 'canceled'
+                            ? 'Закрыто (роль занята)'
+                            : 'Отклонено'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

@@ -16,7 +16,7 @@ interface PeerReviewTabProps {
 }
 
 export const PeerReviewTab: React.FC<PeerReviewTabProps> = ({ project, isOwner }) => {
-  const { user } = useAuth();
+  const { userId } = useAuth();
   const { addToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -83,11 +83,11 @@ export const PeerReviewTab: React.FC<PeerReviewTabProps> = ({ project, isOwner }
   });
 
   // Teammates eligible for review (excluding oneself)
-  const teammatesToReview = team.filter(m => m.user_id !== user?.id);
+  const teammatesToReview = team.filter(m => m.user_id !== userId);
 
   // Check which teammates current user already reviewed
   const reviewedTargetIds = new Set(
-    reviews.filter(r => r.author_id === user?.id).map(r => r.target_id)
+    reviews.filter(r => r.author_id === userId).map(r => r.target_id)
   );
 
   return (
