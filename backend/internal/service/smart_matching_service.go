@@ -19,6 +19,35 @@ const (
 	NewbieReliabilty = 0.6
 )
 
+type ScoreWeights struct {
+	Skills      float64
+	Time        float64
+	Reliability float64
+}
+
+func DefaultScoreWeights() ScoreWeights {
+	return ScoreWeights{
+		Skills:      WeightSkills,
+		Time:        WeightTime,
+		Reliability: WeightReliabilty,
+	}
+}
+
+func normalizeWeights(w ScoreWeights) ScoreWeights {
+	if w.Skills < 0 || w.Time < 0 || w.Reliability < 0 {
+		return DefaultScoreWeights()
+	}
+	sum := w.Skills + w.Time + w.Reliability
+	if sum <= 0 {
+		return DefaultScoreWeights()
+	}
+	return ScoreWeights{
+		Skills:      w.Skills / sum,
+		Time:        w.Time / sum,
+		Reliability: w.Reliability / sum,
+	}
+}
+
 type SmartMatchingService struct {
 	repo repository.SmartMatchingRepo
 }
@@ -27,8 +56,14 @@ func NewSmartMatchingService(repo repository.SmartMatchingRepo) *SmartMatchingSe
 	return &SmartMatchingService{repo: repo}
 }
 
-// ScoreCandidate calculates matching score, parts and detailed explanation reasons
+// ScoreCandidate calculates matching score using default weights (0.6 / 0.2 / 0.2)
 func (s *SmartMatchingService) ScoreCandidate(role *domain.ProjectRole, user *domain.User, hoursPerWeek int, userSkills []domain.UserSkill, activeProjects int) domain.Candidate {
+	return s.ScoreCandidateWithWeights(role, user, hoursPerWeek, userSkills, activeProjects, DefaultScoreWeights())
+}
+
+// ScoreCandidateWithWeights calculates matching score, parts and detailed explanation reasons with custom weights
+func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRole, user *domain.User, hoursPerWeek int, userSkills []domain.UserSkill, activeProjects int, weights ScoreWeights) domain.Candidate {
+	w := normalizeWeights(weights)
 	var reasons []string
 	var weighted float64
 	var totalWeight float64
@@ -85,7 +120,7 @@ func (s *SmartMatchingService) ScoreCandidate(role *domain.ProjectRole, user *do
 		reasons = append(reasons, "~ пока нет отзывов")
 	}
 
-	finalScore := WeightSkills*sSkills + WeightTime*sTime + WeightReliabilty*sRel
+	finalScore := w.Skills*sSkills + w.Time*sTime + w.Reliability*sRel
 	roundedScore := int(math.Round(finalScore * 100))
 	eligible := roundedScore >= 40 && activeProjects < 2
 
@@ -105,8 +140,13 @@ func (s *SmartMatchingService) ScoreCandidate(role *domain.ProjectRole, user *do
 	}
 }
 
-// GetRoleCandidates returns ranked candidates for a specific role
+// GetRoleCandidates returns ranked candidates for a specific role using default weights
 func (s *SmartMatchingService) GetRoleCandidates(ctx context.Context, roleID int64) ([]domain.Candidate, error) {
+	return s.GetRoleCandidatesWithWeights(ctx, roleID, DefaultScoreWeights())
+}
+
+// GetRoleCandidatesWithWeights returns ranked candidates for a specific role with custom formula weights
+func (s *SmartMatchingService) GetRoleCandidatesWithWeights(ctx context.Context, roleID int64, weights ScoreWeights) ([]domain.Candidate, error) {
 	role, err := s.repo.GetRoleByID(ctx, roleID)
 	if err != nil {
 		return nil, fmt.Errorf("role not found: %w", err)
@@ -139,7 +179,7 @@ func (s *SmartMatchingService) GetRoleCandidates(ctx context.Context, roleID int
 		uSkills := skillsMap[u.ID]
 		activeCount := activeProjectsMap[u.ID]
 
-		cand := s.ScoreCandidate(role, u, hours, uSkills, activeCount)
+		cand := s.ScoreCandidateWithWeights(role, u, hours, uSkills, activeCount, weights)
 		// Cut off score < 40 and active projects >= 2
 		if cand.Eligible {
 			candidates = append(candidates, cand)
@@ -153,8 +193,13 @@ func (s *SmartMatchingService) GetRoleCandidates(ctx context.Context, roleID int
 	return candidates, nil
 }
 
-// BuildTeamVariants builds up to 3 best team combinations
+// BuildTeamVariants builds up to 3 best team combinations using default weights
 func (s *SmartMatchingService) BuildTeamVariants(ctx context.Context, projectID int64, topN int, variantsCount int) ([]domain.TeamVariant, string, error) {
+	return s.BuildTeamVariantsWithWeights(ctx, projectID, topN, variantsCount, DefaultScoreWeights())
+}
+
+// BuildTeamVariantsWithWeights builds up to 3 best team combinations with custom formula weights
+func (s *SmartMatchingService) BuildTeamVariantsWithWeights(ctx context.Context, projectID int64, topN int, variantsCount int, weights ScoreWeights) ([]domain.TeamVariant, string, error) {
 	roles, err := s.repo.GetProjectRoles(ctx, projectID)
 	if err != nil {
 		return nil, "", err
@@ -189,7 +234,7 @@ func (s *SmartMatchingService) BuildTeamVariants(ctx context.Context, projectID 
 			continue
 		}
 
-		cands, err := s.GetRoleCandidates(ctx, r.ID)
+		cands, err := s.GetRoleCandidatesWithWeights(ctx, r.ID, weights)
 		if err != nil {
 			return nil, "", err
 		}
