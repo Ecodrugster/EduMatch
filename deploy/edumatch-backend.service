@@ -1,0 +1,18 @@
+[Unit]
+Description=EduMatch Go Backend API & Telegram Bot Service
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/edumatch/backend
+EnvironmentFile=/opt/edumatch/backend/.env
+ExecStart=/opt/edumatch/backend/app
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
