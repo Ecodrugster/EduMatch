@@ -9,6 +9,7 @@ import ProjectsPage from './pages/ProjectsPage';
 import MyProjectsPage from './pages/MyProjectsPage';
 import ProjectDetailsPage from './pages/ProjectDetailsPage';
 import ProfilePage from './pages/ProfilePage';
+import CuratorPage from './pages/CuratorPage';
 
 // Root component – wraps the whole app with auth & toast context, and sets up routes.
 const App: React.FC = () => {
@@ -48,6 +49,14 @@ const App: React.FC = () => {
               element={
                 <ProtectedRoute>
                   <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/curator"
+              element={
+                <ProtectedRoute>
+                  <CuratorPage />
                 </ProtectedRoute>
               }
             />

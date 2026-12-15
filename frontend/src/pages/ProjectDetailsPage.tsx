@@ -145,11 +145,11 @@ export default function ProjectDetailsPage() {
   };
 
   return (
-    <div className="p-8 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-cyan-50/20 via-slate-50 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 transition-colors duration-300 min-h-screen">
-      <div className="max-w-4xl mx-auto flex flex-col gap-8">
+    <div className="p-4 sm:p-8 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-cyan-50/20 via-slate-50 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 transition-colors duration-300 min-h-screen">
+      <div className="max-w-4xl mx-auto flex flex-col gap-6 sm:gap-8">
         
         {/* Project Header */}
-        <div className="bg-white/80 dark:bg-slate-900/40 p-8 rounded-2xl shadow-2xl border border-slate-200/50 dark:border-slate-800/80 backdrop-blur-xl relative">
+        <div className="bg-white/80 dark:bg-slate-900/40 p-5 sm:p-8 rounded-2xl shadow-2xl border border-slate-200/50 dark:border-slate-800/80 backdrop-blur-xl relative">
           <button 
             onClick={() => navigate('/projects')}
             className="absolute top-4 right-4 bg-transparent border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white px-3.5 py-1.5 rounded-full text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-900 transition-all cursor-pointer"

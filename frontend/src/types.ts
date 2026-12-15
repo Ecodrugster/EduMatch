@@ -14,14 +14,21 @@ export interface Project {
   updated_at?: string;
 }
 
+export type UserRole = 'student' | 'author' | 'curator' | 'admin';
+
 export interface User {
   id: number;
   username: string;
   email?: string;
+  role?: UserRole;
+  portfolio_url?: string;
   skills?: string[];
   bio?: string;
   avatar_url?: string;
   avg_peer_score?: number;
+  telegram_chat_id?: number;
+  telegram_username?: string;
+  telegram_notifications_enabled?: boolean;
 }
 
 export interface Skill {
@@ -160,4 +167,73 @@ export interface ScoreWeights {
   skills: number;
   time: number;
   reliability: number;
+}
+
+export interface TelegramStatus {
+  linked: boolean;
+  bot_configured: boolean;
+  bot_username: string;
+  telegram_chat_id?: number;
+  telegram_username?: string;
+  notifications_enabled: boolean;
+}
+
+export interface TelegramLinkResponse {
+  token: string;
+  deep_link: string;
+  bot_username: string;
+  expires_at: string;
+}
+
+export interface TelegramNotificationLog {
+  id: number;
+  user_id?: number;
+  username?: string;
+  chat_id: number;
+  event_type: string;
+  event_key?: string;
+  message_text: string;
+  reply_markup_json?: string;
+  status: 'pending' | 'sent' | 'failed' | 'skipped';
+  attempts: number;
+  max_attempts: number;
+  last_error?: string;
+  next_retry_at?: string;
+  created_at: string;
+  sent_at?: string;
+}
+
+export interface TelegramReminderSummary {
+  deadline_reminders_sent: number;
+  invite_reminders_sent: number;
+  retried_count: number;
+}
+
+export interface CuratorMemberActivity {
+  user_id: number;
+  username: string;
+  role_title: string;
+  tasks_done: number;
+  reviews_given: number;
+  is_inactive: boolean;
+}
+
+export interface CuratorProjectHealth {
+  project_id: number;
+  title: string;
+  status: string;
+  deadline?: string;
+  is_overdue: boolean;
+  total_tasks: number;
+  overdue_tasks: number;
+  team_size: number;
+  members: CuratorMemberActivity[];
+  peer_reviews_ok: boolean;
+}
+
+export interface CuratorDashboardData {
+  total_projects: number;
+  active_projects: number;
+  overdue_projects: number;
+  projects: CuratorProjectHealth[];
 }

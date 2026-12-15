@@ -2,19 +2,44 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchProfile, updateProfile, uploadAvatar, UserProfile } from '../api/profile';
 import { fetchMyProjects } from '../api/projects';
-import { fetchUserProfileDetail, fetchMyInvites, acceptInvite } from '../api/smartMatching';
+import {
+  fetchUserProfileDetail,
+  fetchMyInvites,
+  acceptInvite,
+  rejectInvite,
+  fetchSkills,
+  upsertMySkill,
+  deleteMySkill,
+  updateMyAvailabilityAndPortfolio,
+} from '../api/smartMatching';
 import { useAuth } from '../context/AuthContext';
-import { Project, UserProfileDetail, Invite } from '../types';
+import { Project, UserProfileDetail, Invite, Skill } from '../types';
 import { useToast } from '../components/ToastProvider';
-import { User, Briefcase, Users, CheckCircle, ShieldCheck, Clock, Award, Mail } from 'lucide-react';
+import { TelegramBotCard } from '../components/TelegramBotCard';
+import { User, Briefcase, Users, CheckCircle, ShieldCheck, Clock, Award, Mail, Plus, Trash2, ExternalLink } from 'lucide-react';
+
+const ROLE_LABELS: Record<string, string> = {
+  student: 'Студент',
+  author: 'Автор проекта',
+  curator: 'Куратор',
+  admin: 'Администратор',
+};
 
 export default function ProfilePage() {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const { userId } = useAuth();
+  const { userId, userRole } = useAuth();
   const [bio, setBio] = useState('');
   const [skills, setSkills] = useState('');
+  const [portfolioUrl, setPortfolioUrl] = useState('');
+  const [hoursPerWeek, setHoursPerWeek] = useState<number>(20);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+
+  // Add/update structured skill form
+  const [newSkillId, setNewSkillId] = useState<number>(1);
+  const [newSkillLevel, setNewSkillLevel] = useState<number>(3);
+  const [newEvidenceType, setNewEvidenceType] = useState<string>('none');
+  const [newEvidenceUrl, setNewEvidenceUrl] = useState<string>('');
 
   const { data: profile, isLoading, isError, error } = useQuery<UserProfile, Error>({
     queryKey: ['profile'],
@@ -25,6 +50,11 @@ export default function ProfilePage() {
     queryKey: ['userProfileDetail', userId],
     queryFn: () => fetchUserProfileDetail(userId!),
     enabled: Boolean(userId),
+  });
+
+  const { data: catalogSkills = [] } = useQuery<Skill[]>({
+    queryKey: ['availableSkills'],
+    queryFn: fetchSkills,
   });
 
   const { data: projects } = useQuery<Project[], Error>({
@@ -38,20 +68,6 @@ export default function ProfilePage() {
     enabled: Boolean(userId),
   });
 
-  const acceptInviteMutation = useMutation({
-    mutationFn: acceptInvite,
-    onSuccess: () => {
-      addToast('Приглашение принято! Вы добавлены в команду проекта.', 'success');
-      queryClient.invalidateQueries({ queryKey: ['myInvites', userId] });
-      queryClient.invalidateQueries({ queryKey: ['my-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['projectRoles'] });
-      queryClient.invalidateQueries({ queryKey: ['projectTeam'] });
-    },
-    onError: (err: any) => {
-      addToast(err.response?.data?.error || err.message || 'Ошибка принятия приглашения', 'error');
-    },
-  });
-
   useEffect(() => {
     if (profile) {
       setBio(profile.bio || '');
@@ -63,20 +79,91 @@ export default function ProfilePage() {
   }, [profile]);
 
   useEffect(() => {
+    if (detailProfile) {
+      setHoursPerWeek(detailProfile.hours_per_week || 20);
+      setPortfolioUrl(detailProfile.user?.portfolio_url || '');
+    }
+  }, [detailProfile]);
+
+  useEffect(() => {
+    if (catalogSkills.length > 0 && !catalogSkills.some(s => s.id === newSkillId)) {
+      setNewSkillId(catalogSkills[0].id);
+    }
+  }, [catalogSkills, newSkillId]);
+
+  useEffect(() => {
     if (isError && error) {
       addToast(error.message || 'Ошибка загрузки профиля', 'error');
     }
   }, [isError, error, addToast]);
 
-  const updateMutation = useMutation({
-    mutationFn: updateProfile,
-    onSuccess: updatedProfile => {
-      queryClient.setQueryData(['profile'], updatedProfile);
-      addToast('Профиль успешно обновлен', 'success');
+  const acceptInviteMutation = useMutation({
+    mutationFn: acceptInvite,
+    onSuccess: () => {
+      addToast('Приглашение принято! Вы добавлены в команду проекта.', 'success');
+      queryClient.invalidateQueries({ queryKey: ['myInvites', userId] });
+      queryClient.invalidateQueries({ queryKey: ['my-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['projectRoles'] });
+      queryClient.invalidateQueries({ queryKey: ['projectTeam'] });
+      queryClient.invalidateQueries({ queryKey: ['telegramLogs'] });
+    },
+    onError: (err: any) => {
+      addToast(err.response?.data?.error || err.message || 'Ошибка принятия приглашения', 'error');
+    },
+  });
+
+  const rejectInviteMutation = useMutation({
+    mutationFn: rejectInvite,
+    onSuccess: () => {
+      addToast('Приглашение отклонено. Автор проекта уведомлён.', 'success');
+      queryClient.invalidateQueries({ queryKey: ['myInvites', userId] });
+      queryClient.invalidateQueries({ queryKey: ['telegramLogs'] });
+    },
+    onError: (err: any) => {
+      addToast(err.response?.data?.error || err.message || 'Ошибка отклонения приглашения', 'error');
+    },
+  });
+
+  const upsertSkillMutation = useMutation({
+    mutationFn: upsertMySkill,
+    onSuccess: () => {
+      addToast('Навык сохранён в профиле!', 'success');
+      setNewEvidenceUrl('');
+      queryClient.invalidateQueries({ queryKey: ['userProfileDetail', userId] });
+      queryClient.invalidateQueries({ queryKey: ['profile'] });
+    },
+    onError: (err: any) => {
+      addToast(err.response?.data?.error || 'Ошибка сохранения навыка', 'error');
+    },
+  });
+
+  const deleteSkillMutation = useMutation({
+    mutationFn: deleteMySkill,
+    onSuccess: () => {
+      addToast('Навык удалён', 'success');
       queryClient.invalidateQueries({ queryKey: ['userProfileDetail', userId] });
     },
-    onError: (err: Error) => {
-      addToast(err.message || 'Ошибка обновления', 'error');
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async () => {
+      const skillsArray = skills
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+      await updateMyAvailabilityAndPortfolio({
+        hours_per_week: hoursPerWeek,
+        portfolio_url: portfolioUrl.trim(),
+      });
+      return updateProfile({ bio, skills: skillsArray });
+    },
+    onSuccess: updatedProfile => {
+      queryClient.setQueryData(['profile'], updatedProfile);
+      addToast('Профиль, часы и портфолио успешно обновлены', 'success');
+      queryClient.invalidateQueries({ queryKey: ['userProfileDetail', userId] });
+    },
+    onError: (err: any) => {
+      addToast(err.response?.data?.error || err.message || 'Ошибка обновления', 'error');
     },
   });
 
@@ -102,12 +189,17 @@ export default function ProfilePage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const skillsArray = skills
-      .split(',')
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
+    updateMutation.mutate();
+  };
 
-    updateMutation.mutate({ bio, skills: skillsArray });
+  const handleAddSkill = (e: React.FormEvent) => {
+    e.preventDefault();
+    upsertSkillMutation.mutate({
+      skill_id: newSkillId,
+      level: newSkillLevel,
+      evidence_type: newEvidenceType,
+      evidence_url: newEvidenceUrl.trim(),
+    });
   };
 
   if (isLoading) return <div className="text-cyan-800 dark:text-cyan-100 text-center mt-8">Загрузка профиля...</div>;
@@ -115,21 +207,23 @@ export default function ProfilePage() {
   const verifiedSkills = detailProfile?.skills?.filter(s => s.verified) || [];
   const otherSkills = detailProfile?.skills?.filter(s => !s.verified) || [];
   const trackRecord = detailProfile?.track_record || [];
+  const pendingInvites = myInvites.filter(i => i.status === 'pending');
+  const displayRole = detailProfile?.user?.role || userRole || 'student';
 
   return (
-    <div className="p-8 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-cyan-50/20 via-slate-50 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 transition-colors duration-300 min-h-screen">
+    <div className="p-4 sm:p-8 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-cyan-50/20 via-slate-50 to-slate-100 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 transition-colors duration-300 min-h-screen">
       <div className="max-w-3xl mx-auto flex flex-col gap-6">
         {/* Main profile card */}
-        <div className="bg-white/80 dark:bg-slate-900/40 p-8 rounded-2xl border border-slate-200/50 dark:border-slate-800/80 shadow-2xl backdrop-blur-xl">
+        <div className="bg-white/80 dark:bg-slate-900/40 p-5 sm:p-8 rounded-2xl border border-slate-200/50 dark:border-slate-800/80 shadow-2xl backdrop-blur-xl">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 pb-6 border-b border-gray-100 dark:border-gray-800">
-            <div className="flex items-center gap-6">
-              <div className="relative group cursor-pointer">
-                <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-cyan-400 bg-slate-100 dark:bg-slate-800 flex-shrink-0 shadow-md">
+            <div className="flex items-center gap-4 sm:gap-6">
+              <div className="relative group cursor-pointer shrink-0">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-2 border-cyan-400 bg-slate-100 dark:bg-slate-800 flex-shrink-0 shadow-md">
                   {avatarPreview ? (
                     <img src={avatarPreview} alt="Avatar" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <User size={40} className="text-slate-450 dark:text-slate-500" />
+                      <User size={36} className="text-slate-400 dark:text-slate-500" />
                     </div>
                   )}
                 </div>
@@ -146,22 +240,35 @@ export default function ProfilePage() {
               </div>
 
               <div className="flex flex-col gap-1">
-                <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 m-0 tracking-tight">
-                  {profile?.username}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 m-0 tracking-tight">
+                    {profile?.username}
+                  </h1>
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20">
+                    {ROLE_LABELS[displayRole] || displayRole}
+                  </span>
+                </div>
                 <p className="text-slate-500 dark:text-slate-400 text-xs m-0">{profile?.email}</p>
-                {bio && <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 m-0 italic">"{bio}"</p>}
+                {detailProfile?.user?.portfolio_url && (
+                  <a
+                    href={detailProfile.user.portfolio_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline mt-0.5"
+                  >
+                    <ExternalLink size={12} /> Портфолио / GitHub
+                  </a>
+                )}
+                {bio && <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 m-0 italic">"{bio}"</p>}
               </div>
             </div>
 
             {/* Quick Stats: Reliability & Hours */}
-            <div className="flex sm:flex-col gap-2 shrink-0">
-              <div className="bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 px-3.5 py-2 rounded-xl flex items-center gap-2">
-                <Award size={18} className="text-purple-600 dark:text-purple-400" />
+            <div className="flex flex-wrap sm:flex-col gap-2 shrink-0 w-full sm:w-auto">
+              <div className="flex-1 sm:flex-initial bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 px-3.5 py-2 rounded-xl flex items-center gap-2">
+                <Award size={18} className="text-purple-600 dark:text-purple-400 shrink-0" />
                 <div>
-                  <p className="text-[10px] uppercase font-bold text-purple-700 dark:text-purple-300 m-0">
-                    Надёжность
-                  </p>
+                  <p className="text-[10px] uppercase font-bold text-purple-700 dark:text-purple-300 m-0">Надёжность</p>
                   <p className="text-sm font-extrabold text-purple-900 dark:text-purple-100 m-0">
                     {detailProfile?.user?.avg_peer_score
                       ? `${detailProfile.user.avg_peer_score.toFixed(1)} / 5.0`
@@ -170,12 +277,10 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              <div className="bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 px-3.5 py-2 rounded-xl flex items-center gap-2">
-                <Clock size={18} className="text-cyan-600 dark:text-cyan-400" />
+              <div className="flex-1 sm:flex-initial bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 px-3.5 py-2 rounded-xl flex items-center gap-2">
+                <Clock size={18} className="text-cyan-600 dark:text-cyan-400 shrink-0" />
                 <div>
-                  <p className="text-[10px] uppercase font-bold text-cyan-700 dark:text-cyan-300 m-0">
-                    Доступность
-                  </p>
+                  <p className="text-[10px] uppercase font-bold text-cyan-700 dark:text-cyan-300 m-0">Доступность</p>
                   <p className="text-sm font-extrabold text-cyan-900 dark:text-cyan-100 m-0">
                     {detailProfile?.hours_per_week || 20} ч / нед
                   </p>
@@ -214,7 +319,7 @@ export default function ProfilePage() {
               <div className="flex items-center gap-2 mb-3">
                 <Mail size={18} className="text-cyan-500" />
                 <h3 className="text-base font-bold text-gray-900 dark:text-white m-0">
-                  Приглашения и отклики на роли ({myInvites.filter(i => i.status === 'pending').length} активных)
+                  Приглашения и отклики на роли ({pendingInvites.length} активных)
                 </h3>
               </div>
               <div className="flex flex-col gap-2.5">
@@ -232,15 +337,24 @@ export default function ProfilePage() {
                         {inv.direction === 'invite' ? 'Приглашение от автора' : 'Ваш отклик'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {inv.status === 'pending' ? (
-                        <button
-                          onClick={() => acceptInviteMutation.mutate(inv.id)}
-                          disabled={acceptInviteMutation.isPending}
-                          className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {acceptInviteMutation.isPending ? 'Принятие...' : 'Принять приглашение'}
-                        </button>
+                        <>
+                          <button
+                            onClick={() => acceptInviteMutation.mutate(inv.id)}
+                            disabled={acceptInviteMutation.isPending || rejectInviteMutation.isPending}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            Принять
+                          </button>
+                          <button
+                            onClick={() => rejectInviteMutation.mutate(inv.id)}
+                            disabled={acceptInviteMutation.isPending || rejectInviteMutation.isPending}
+                            className="px-3.5 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 hover:bg-rose-100 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            Отказаться
+                          </button>
+                        </>
                       ) : (
                         <span
                           className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
@@ -274,7 +388,7 @@ export default function ProfilePage() {
 
             {verifiedSkills.length === 0 ? (
               <p className="text-xs text-gray-400 italic">
-                Пока нет подтверждённых навыков. Навыки автоматически подтверждаются после успешного Peer Review (качество &ge; 4.0) или через GitHub/портфолио.
+                Пока нет подтверждённых навыков. Добавьте ссылку на GitHub/портфолио ниже или получите оценку качества &ge; 4.0 в Peer Review.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -283,14 +397,24 @@ export default function ProfilePage() {
                     key={s.id}
                     className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/20 flex flex-col gap-1.5"
                   >
-                    <div className="flex justify-between items-center">
+                    <div className="flex justify-between items-center gap-2">
                       <span className="text-xs font-bold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
-                        <CheckCircle size={14} className="text-emerald-600" />
+                        <CheckCircle size={14} className="text-emerald-600 shrink-0" />
                         {s.skill_name}
                       </span>
-                      <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
-                        Уровень {s.level}/5
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                          Уровень {s.level}/5
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => deleteSkillMutation.mutate(s.skill_id)}
+                          className="text-emerald-700/60 hover:text-rose-500 bg-transparent border-none p-0 cursor-pointer"
+                          title="Удалить навык"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="w-full bg-emerald-200 dark:bg-emerald-900/60 h-1.5 rounded-full overflow-hidden">
@@ -309,6 +433,8 @@ export default function ProfilePage() {
                           ? '✓ GitHub'
                           : s.evidence_type === 'certificate'
                           ? '✓ Сертификат'
+                          : s.evidence_type === 'portfolio'
+                          ? '✓ Портфолио'
                           : '✓ Подтверждён'}
                       </span>
                     </div>
@@ -328,14 +454,87 @@ export default function ProfilePage() {
                 {otherSkills.map(s => (
                   <span
                     key={s.id}
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
                     {s.skill_name} ({s.level}/5)
+                    <button
+                      type="button"
+                      onClick={() => deleteSkillMutation.mutate(s.skill_id)}
+                      className="text-gray-400 hover:text-rose-500 bg-transparent border-none p-0 cursor-pointer"
+                      title="Удалить"
+                    >
+                      <Trash2 size={11} />
+                    </button>
                   </span>
                 ))}
               </div>
             </div>
           )}
+
+          {/* Add / Update Structured Skill Form */}
+          {catalogSkills.length > 0 && (
+            <form
+              onSubmit={handleAddSkill}
+              className="my-6 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/30 flex flex-col gap-3"
+            >
+              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider m-0">
+                Добавить или обновить навык с уровнем (1–5)
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <select
+                  value={newSkillId}
+                  onChange={e => setNewSkillId(Number(e.target.value))}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  {catalogSkills.map(sk => (
+                    <option key={sk.id} value={sk.id}>
+                      {sk.name} ({sk.category})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={newSkillLevel}
+                  onChange={e => setNewSkillLevel(Number(e.target.value))}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  {[1, 2, 3, 4, 5].map(lvl => (
+                    <option key={lvl} value={lvl}>
+                      Уровень {lvl} / 5
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={newEvidenceType}
+                  onChange={e => setNewEvidenceType(e.target.value)}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="none">Без подтверждения</option>
+                  <option value="github">GitHub репозиторий</option>
+                  <option value="portfolio">Портфолио</option>
+                  <option value="certificate">Сертификат</option>
+                </select>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={newEvidenceUrl}
+                  onChange={e => setNewEvidenceUrl(e.target.value)}
+                  placeholder="Ссылка-подтверждение (https://github.com/... для автоматической верификации)"
+                  className="flex-1 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={upsertSkillMutation.isPending}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <Plus size={14} /> Сохранить навык
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Telegram Bot Integration Card */}
+          <TelegramBotCard pendingInvites={pendingInvites} />
 
           {/* Project Track Record Section */}
           <div className="my-6 pt-6 border-t border-gray-100 dark:border-gray-800">
@@ -352,24 +551,20 @@ export default function ProfilePage() {
                 {trackRecord.map((tr, idx) => (
                   <div
                     key={idx}
-                    className="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 flex items-center justify-between gap-4"
+                    className="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div>
-                      <h4 className="text-sm font-bold text-gray-900 dark:text-white m-0">
-                        {tr.project_title}
-                      </h4>
+                      <h4 className="text-sm font-bold text-gray-900 dark:text-white m-0">{tr.project_title}</h4>
                       <p className="text-xs text-cyan-600 dark:text-cyan-400 font-semibold m-0">
                         Роль: {tr.role_title}
                       </p>
                     </div>
 
-                    <div className="text-right">
+                    <div className="sm:text-right">
                       <span className="text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 px-2 py-1 rounded-lg">
                         Качество: {tr.avg_quality.toFixed(1)} / 5.0
                       </span>
-                      <p className="text-[10px] text-gray-400 mt-1 m-0">
-                        Отзывов: {tr.review_count}
-                      </p>
+                      <p className="text-[10px] text-gray-400 mt-1 m-0">Отзывов: {tr.review_count}</p>
                     </div>
                   </div>
                 ))}
@@ -377,18 +572,41 @@ export default function ProfilePage() {
             )}
           </div>
 
-          {/* Edit bio & skills form */}
-          <form onSubmit={handleSubmit} className="flex flex-col gap-5 pt-6 border-t border-gray-100 dark:border-gray-800">
-            <h4 className="text-sm font-bold text-gray-900 dark:text-white m-0">
-              Редактировать данные профиля
-            </h4>
+          {/* Edit bio, portfolio & availability form */}
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4 pt-6 border-t border-gray-100 dark:border-gray-800">
+            <h4 className="text-sm font-bold text-gray-900 dark:text-white m-0">Редактировать данные профиля</h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="flex flex-col text-slate-700 dark:text-slate-300 text-xs font-bold gap-1.5">
+                Ссылка на портфолио / GitHub
+                <input
+                  type="url"
+                  value={portfolioUrl}
+                  onChange={e => setPortfolioUrl(e.target.value)}
+                  placeholder="https://github.com/username"
+                  className="p-2.5 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/20 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500 text-xs font-medium"
+                />
+              </label>
+
+              <label className="flex flex-col text-slate-700 dark:text-slate-300 text-xs font-bold gap-1.5">
+                Доступность (часов в неделю)
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={hoursPerWeek}
+                  onChange={e => setHoursPerWeek(Number(e.target.value))}
+                  className="p-2.5 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/20 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500 text-xs font-medium"
+                />
+              </label>
+            </div>
 
             <label className="flex flex-col text-slate-700 dark:text-slate-300 text-xs font-bold gap-1.5">
               О себе (Bio)
               <textarea
                 value={bio}
                 onChange={e => setBio(e.target.value)}
-                className="p-3 min-h-[90px] resize-y border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/20 text-slate-900 dark:text-white placeholder-slate-450 dark:placeholder-slate-500 focus:outline-none focus:border-cyan-500 text-xs font-medium"
+                className="p-3 min-h-[85px] resize-y border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/20 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-cyan-500 text-xs font-medium"
                 placeholder="Расскажите о себе, своих интересах и опыте..."
               />
             </label>

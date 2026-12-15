@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import axiosInstance from '../api/axios';
 import { jwtDecode } from 'jwt-decode';
+import { UserRole } from '../types';
 
 type AccessTokenPayload = {
   user_id: number;
+  role?: UserRole;
   exp: number;
   iat: number;
 };
@@ -11,6 +13,7 @@ type AccessTokenPayload = {
 interface AuthContextProps {
   accessToken: string | null;
   userId: number | null;
+  userRole: UserRole | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   isInitializing: boolean;
@@ -21,6 +24,7 @@ const AuthContext = createContext<AuthContextProps | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [userId, setUserId] = useState<number | null>(null);
+  const [userRole, setUserRole] = useState<UserRole | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
 
   // attempt silent refresh on mount
@@ -48,8 +52,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (accessToken) {
       const payload = jwtDecode<AccessTokenPayload>(accessToken);
       setUserId(payload.user_id);
+      setUserRole(payload.role || 'student');
     } else {
       setUserId(null);
+      setUserRole(null);
     }
   }, [accessToken]);
 
@@ -62,6 +68,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = () => {
     setAccessToken(null);
     setUserId(null);
+    setUserRole(null);
     localStorage.removeItem('refresh_token');
     // optionally call backend logout endpoint
     axiosInstance.post('/auth/logout').catch(() => {});
@@ -110,7 +117,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [accessToken]);
 
   return (
-    <AuthContext.Provider value={{ accessToken, userId, login, logout, isInitializing }}>
+    <AuthContext.Provider value={{ accessToken, userId, userRole, login, logout, isInitializing }}>
       {children}
     </AuthContext.Provider>
   );
