@@ -39,12 +39,18 @@ func GetProjectsHandler(c *gin.Context, svc *service.ProjectService, userSvc *se
 	if title := c.Query("title"); title != "" {
 		filter.TitleContains = title
 	}
+	if status := c.Query("status"); status != "" && status != "all" {
+		filter.Status = status
+	}
 	if skillsStr := c.Query("skills"); skillsStr != "" {
 		skills := strings.Split(skillsStr, ",")
-		for i := range skills {
-			skills[i] = strings.TrimSpace(skills[i])
+		var cleaned []string
+		for _, s := range skills {
+			if t := strings.TrimSpace(s); t != "" {
+				cleaned = append(cleaned, t)
+			}
 		}
-		filter.Skills = skills
+		filter.Skills = cleaned
 	}
 	if openOnly := c.Query("open_only"); openOnly == "true" {
 		filter.OpenOnly = true
@@ -151,6 +157,14 @@ func UpdateProjectHandler(c *gin.Context, svc *service.ProjectService) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	userIDStr, _ := c.Get("userID")
+	currentUserID, _ := strconv.ParseInt(userIDStr.(string), 10, 64)
+	roleVal, _ := c.Get("userRole")
+	role, _ := roleVal.(string)
+	if proj.OwnerID != currentUserID && role != "curator" && role != "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Редактировать проект может только автор или куратор"})
+		return
+	}
 	if in.Title != "" {
 		proj.Title = in.Title
 	}
@@ -179,6 +193,19 @@ func UpdateProjectHandler(c *gin.Context, svc *service.ProjectService) {
 // DeleteProjectHandler
 func DeleteProjectHandler(c *gin.Context, svc *service.ProjectService) {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	proj, err := svc.Get(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Проект не найден"})
+		return
+	}
+	userIDStr, _ := c.Get("userID")
+	currentUserID, _ := strconv.ParseInt(userIDStr.(string), 10, 64)
+	roleVal, _ := c.Get("userRole")
+	role, _ := roleVal.(string)
+	if proj.OwnerID != currentUserID && role != "curator" && role != "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Удалить проект может только автор или куратор"})
+		return
+	}
 	if err := svc.Delete(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -207,7 +207,7 @@ func (h *SmartMatchingHandler) CreateInvite(c *gin.Context) {
 func (h *SmartMatchingHandler) AcceptInvite(c *gin.Context) {
 	inviteID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invite ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный ID приглашения"})
 		return
 	}
 
@@ -218,6 +218,24 @@ func (h *SmartMatchingHandler) AcceptInvite(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Приглашение принято. Участник добавлен в команду проекта!",
+	})
+}
+
+// POST /api/invites/:id/reject
+func (h *SmartMatchingHandler) RejectInvite(c *gin.Context) {
+	inviteID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный ID приглашения"})
+		return
+	}
+
+	if err := h.svc.RejectInvite(c.Request.Context(), inviteID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Приглашение отклонено.",
 	})
 }
 
@@ -370,5 +388,96 @@ func (h *SmartMatchingHandler) GetUserProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"profile": profile})
+}
+
+func currentUserID(c *gin.Context) int64 {
+	if uidVal, exists := c.Get("userID"); exists {
+		if uidStr, ok := uidVal.(string); ok {
+			uid, _ := strconv.ParseInt(uidStr, 10, 64)
+			return uid
+		}
+	}
+	return 0
+}
+
+// POST /api/users/me/skills
+func (h *SmartMatchingHandler) UpsertMySkill(c *gin.Context) {
+	userID := currentUserID(c)
+	if userID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Требуется авторизация"})
+		return
+	}
+
+	var in domain.UserSkillInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Укажите навык и уровень от 1 до 5", "details": err.Error()})
+		return
+	}
+
+	skill, err := h.svc.UpsertUserSkill(c.Request.Context(), userID, in)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"skill": skill})
+}
+
+// DELETE /api/users/me/skills/:skillId
+func (h *SmartMatchingHandler) DeleteMySkill(c *gin.Context) {
+	userID := currentUserID(c)
+	if userID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Требуется авторизация"})
+		return
+	}
+
+	skillID, err := strconv.ParseInt(c.Param("skillId"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректный ID навыка"})
+		return
+	}
+
+	if err := h.svc.DeleteUserSkill(c.Request.Context(), userID, skillID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Навык удалён"})
+}
+
+// PATCH /api/users/me/availability
+func (h *SmartMatchingHandler) UpdateMyAvailabilityAndPortfolio(c *gin.Context) {
+	userID := currentUserID(c)
+	if userID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Требуется авторизация"})
+		return
+	}
+
+	var in domain.UpdateAvailabilityPortfolioInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Некорректные данные профиля", "details": err.Error()})
+		return
+	}
+
+	if err := h.svc.UpdateUserAvailabilityAndPortfolio(c.Request.Context(), userID, in.HoursPerWeek, in.PortfolioURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Данные профиля обновлены"})
+}
+
+// GET /api/curator/dashboard
+func (h *SmartMatchingHandler) GetCuratorDashboard(c *gin.Context) {
+	roleVal, _ := c.Get("userRole")
+	role, _ := roleVal.(string)
+	if role != "curator" && role != "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Кабинет куратора доступен только пользователям с ролью curator или admin"})
+		return
+	}
+
+	dashboard, err := h.svc.GetCuratorDashboard(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"dashboard": dashboard})
 }
 

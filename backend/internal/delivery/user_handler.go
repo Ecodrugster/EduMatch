@@ -49,15 +49,16 @@ func UpdateProfileHandler(c *gin.Context, svc *service.UserService) {
 	}
 
 	var in struct {
-		Skills []string `json:"skills"`
-		Bio    string   `json:"bio"`
+		Skills       []string `json:"skills"`
+		Bio          string   `json:"bio"`
+		PortfolioURL *string  `json:"portfolio_url"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	user, err := svc.UpdateProfile(c.Request.Context(), userID, in.Skills, in.Bio)
+	user, err := svc.UpdateProfile(c.Request.Context(), userID, in.Skills, in.Bio, in.PortfolioURL)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

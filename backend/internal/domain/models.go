@@ -3,17 +3,22 @@ package domain
 import "time"
 
 type User struct {
-	ID           int64      `json:"id" db:"id"`
-	Username     string     `json:"username" db:"username"`
-	Email        string     `json:"email" db:"email"`
-	Password     string     `json:"-" db:"password_hash"`
-	Skills       []string   `json:"skills" db:"skills"`
-	Bio          string     `json:"bio" db:"bio"`
-	AvatarURL    *string    `json:"avatar_url" db:"avatar_url"`
-	AvgPeerScore *float64   `json:"avg_peer_score,omitempty" db:"avg_peer_score"`
-	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at" db:"updated_at"`
-	DeletedAt    *time.Time `json:"deleted_at,omitempty" db:"deleted_at"`
+	ID                           int64      `json:"id" db:"id"`
+	Username                     string     `json:"username" db:"username"`
+	Email                        string     `json:"email" db:"email"`
+	Password                     string     `json:"-" db:"password_hash"`
+	Role                         string     `json:"role" db:"role"`
+	PortfolioURL                 string     `json:"portfolio_url" db:"portfolio_url"`
+	Skills                       []string   `json:"skills" db:"skills"`
+	Bio                          string     `json:"bio" db:"bio"`
+	AvatarURL                    *string    `json:"avatar_url" db:"avatar_url"`
+	AvgPeerScore                 *float64   `json:"avg_peer_score,omitempty" db:"avg_peer_score"`
+	TelegramChatID               *int64     `json:"telegram_chat_id,omitempty" db:"telegram_chat_id"`
+	TelegramUsername             *string    `json:"telegram_username,omitempty" db:"telegram_username"`
+	TelegramNotificationsEnabled bool       `json:"telegram_notifications_enabled" db:"telegram_notifications_enabled"`
+	CreatedAt                    time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt                    time.Time  `json:"updated_at" db:"updated_at"`
+	DeletedAt                    *time.Time `json:"deleted_at,omitempty" db:"deleted_at"`
 }
 
 type Project struct {
@@ -260,4 +265,55 @@ type CuratorDashboardData struct {
 	ActiveProjects  int                    `json:"active_projects"`
 	OverdueProjects int                    `json:"overdue_projects"`
 	Projects        []CuratorProjectHealth `json:"projects"`
+}
+
+// ---- Telegram Bot Models ----
+
+type TelegramLinkToken struct {
+	ID        int64      `json:"id" db:"id"`
+	Token     string     `json:"token" db:"token"`
+	UserID    int64      `json:"user_id" db:"user_id"`
+	ExpiresAt time.Time  `json:"expires_at" db:"expires_at"`
+	UsedAt    *time.Time `json:"used_at,omitempty" db:"used_at"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+}
+
+type TelegramNotificationLog struct {
+	ID              int64      `json:"id" db:"id"`
+	UserID          *int64     `json:"user_id,omitempty" db:"user_id"`
+	Username        string     `json:"username,omitempty" db:"username"`
+	ChatID          int64      `json:"chat_id" db:"chat_id"`
+	EventType       string     `json:"event_type" db:"event_type"`
+	EventKey        *string    `json:"event_key,omitempty" db:"event_key"`
+	MessageText     string     `json:"message_text" db:"message_text"`
+	ReplyMarkupJSON *string    `json:"reply_markup_json,omitempty" db:"reply_markup_json"`
+	Status          string     `json:"status" db:"status"` // pending, sent, failed, skipped
+	Attempts        int        `json:"attempts" db:"attempts"`
+	MaxAttempts     int        `json:"max_attempts" db:"max_attempts"`
+	LastError       *string    `json:"last_error,omitempty" db:"last_error"`
+	NextRetryAt     *time.Time `json:"next_retry_at,omitempty" db:"next_retry_at"`
+	CreatedAt       time.Time  `json:"created_at" db:"created_at"`
+	SentAt          *time.Time `json:"sent_at,omitempty" db:"sent_at"`
+}
+
+type TelegramStatus struct {
+	Linked               bool    `json:"linked"`
+	BotConfigured        bool    `json:"bot_configured"`
+	BotUsername          string  `json:"bot_username"`
+	TelegramChatID       *int64  `json:"telegram_chat_id,omitempty"`
+	TelegramUsername     *string `json:"telegram_username,omitempty"`
+	NotificationsEnabled bool    `json:"notifications_enabled"`
+}
+
+type TelegramLinkResponse struct {
+	Token       string    `json:"token"`
+	DeepLink    string    `json:"deep_link"`
+	BotUsername string    `json:"bot_username"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+type TelegramReminderSummary struct {
+	DeadlineRemindersSent int `json:"deadline_reminders_sent"`
+	InviteRemindersSent   int `json:"invite_reminders_sent"`
+	RetriedCount          int `json:"retried_count"`
 }

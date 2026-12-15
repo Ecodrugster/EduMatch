@@ -23,12 +23,18 @@ type SmartMatchingRepo interface {
 	ListInvitesByRole(ctx context.Context, roleID int64) ([]domain.Invite, error)
 	ListInvitesByUser(ctx context.Context, userID int64) ([]domain.Invite, error)
 	AcceptInvite(ctx context.Context, inviteID int64) error
+	RejectInvite(ctx context.Context, inviteID int64) error
 	GetTeamMembers(ctx context.Context, projectID int64) ([]domain.TeamMember, error)
 	CompleteProject(ctx context.Context, projectID int64) error
 	CreatePeerReview(ctx context.Context, review *domain.PeerReview) error
 	ListPeerReviewsByProject(ctx context.Context, projectID int64) ([]domain.PeerReview, error)
 	RecalculatePeerReviews(ctx context.Context, projectID int64) error
 	GetUserProfileDetail(ctx context.Context, userID int64) (*domain.UserProfileDetail, error)
+	UpsertUserSkill(ctx context.Context, userID int64, in domain.UserSkillInput) (*domain.UserSkill, error)
+	DeleteUserSkill(ctx context.Context, userID, skillID int64) error
+	UpdateUserAvailabilityAndPortfolio(ctx context.Context, userID int64, hoursPerWeek *int, portfolioURL *string) error
+	GetCuratorDashboard(ctx context.Context) (*domain.CuratorDashboardData, error)
+	GetProjectOwnerID(ctx context.Context, projectID int64) (int64, error)
 }
 
 type PostgresSmartMatchingRepo struct {
@@ -65,16 +71,22 @@ func (r *PostgresSmartMatchingRepo) CreateProjectWithRoles(ctx context.Context, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().UTC()
+	deadline := p.Deadline
+	if deadline == nil {
+		deadline = p.EndDate
+	}
 	var projectID int64
 	err = tx.QueryRow(ctx, `
-		INSERT INTO projects (owner_id, title, description, skills_required, status, deadline, is_open, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 'open', $5, true, $6, $7)
+		INSERT INTO projects (owner_id, title, description, skills_required, status, deadline, end_date, is_open, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, 'open', $5, $5, true, $6, $7)
 		RETURNING id
-	`, p.OwnerID, p.Title, p.Description, p.SkillsRequired, p.Deadline, now, now).Scan(&projectID)
+	`, p.OwnerID, p.Title, p.Description, p.SkillsRequired, deadline, now, now).Scan(&projectID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert project: %w", err)
 	}
 
+	reqSkillIDs := make([]int64, 0)
+	seenSkill := make(map[int64]bool)
 	for _, roleInput := range roles {
 		var roleID int64
 		err = tx.QueryRow(ctx, `
@@ -95,7 +107,20 @@ func (r *PostgresSmartMatchingRepo) CreateProjectWithRoles(ctx context.Context, 
 			if err != nil {
 				return 0, fmt.Errorf("failed to insert req for role %d: %w", roleID, err)
 			}
+			if !seenSkill[req.SkillID] {
+				seenSkill[req.SkillID] = true
+				reqSkillIDs = append(reqSkillIDs, req.SkillID)
+			}
 		}
+	}
+
+	// Derive skills_required automatically from role requirements if caller did not pass them explicitly
+	if len(p.SkillsRequired) == 0 && len(reqSkillIDs) > 0 {
+		_, _ = tx.Exec(ctx, `
+			UPDATE projects
+			SET skills_required = COALESCE((SELECT array_agg(name ORDER BY name) FROM skills WHERE id = ANY($1)), '{}')
+			WHERE id = $2
+		`, reqSkillIDs, projectID)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -397,6 +422,25 @@ func (r *PostgresSmartMatchingRepo) AcceptInvite(ctx context.Context, inviteID i
 	return tx.Commit(ctx)
 }
 
+func (r *PostgresSmartMatchingRepo) RejectInvite(ctx context.Context, inviteID int64) error {
+	var status string
+	err := r.pool.QueryRow(ctx, `SELECT status FROM invites WHERE id = $1`, inviteID).Scan(&status)
+	if err != nil {
+		return errors.New("приглашение не найдено")
+	}
+	if status != "pending" {
+		return fmt.Errorf("приглашение уже имеет статус %s", status)
+	}
+	_, err = r.pool.Exec(ctx, `UPDATE invites SET status = 'rejected' WHERE id = $1`, inviteID)
+	return err
+}
+
+func (r *PostgresSmartMatchingRepo) GetProjectOwnerID(ctx context.Context, projectID int64) (int64, error) {
+	var ownerID int64
+	err := r.pool.QueryRow(ctx, `SELECT owner_id FROM projects WHERE id = $1`, projectID).Scan(&ownerID)
+	return ownerID, err
+}
+
 func (r *PostgresSmartMatchingRepo) GetTeamMembers(ctx context.Context, projectID int64) ([]domain.TeamMember, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT tm.id, tm.project_id, tm.role_id, pr.title, tm.user_id, u.username, u.email, u.avatar_url, tm.joined_at
@@ -588,10 +632,15 @@ func (r *PostgresSmartMatchingRepo) GetUserProfileDetail(ctx context.Context, us
 
 	// User
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, username, email, bio, avatar_url, avg_peer_score, created_at, updated_at
+		SELECT id, username, email, COALESCE(role, 'student'), COALESCE(portfolio_url, ''), COALESCE(bio, ''), avatar_url, avg_peer_score, telegram_chat_id, telegram_username, COALESCE(telegram_notifications_enabled, true), created_at, updated_at
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&detail.User.ID, &detail.User.Username, &detail.User.Email, &detail.User.Bio, &detail.User.AvatarURL, &detail.User.AvgPeerScore, &detail.User.CreatedAt, &detail.User.UpdatedAt)
+	`, userID).Scan(
+		&detail.User.ID, &detail.User.Username, &detail.User.Email, &detail.User.Role, &detail.User.PortfolioURL,
+		&detail.User.Bio, &detail.User.AvatarURL, &detail.User.AvgPeerScore,
+		&detail.User.TelegramChatID, &detail.User.TelegramUsername, &detail.User.TelegramNotificationsEnabled,
+		&detail.User.CreatedAt, &detail.User.UpdatedAt,
+	)
 	if err != nil {
 		return nil, errors.New("user not found")
 	}
@@ -648,5 +697,180 @@ func (r *PostgresSmartMatchingRepo) GetUserProfileDetail(ctx context.Context, us
 	}
 
 	return &detail, nil
+}
+
+func (r *PostgresSmartMatchingRepo) UpsertUserSkill(ctx context.Context, userID int64, in domain.UserSkillInput) (*domain.UserSkill, error) {
+	evType := in.EvidenceType
+	if evType == "" {
+		evType = "none"
+	}
+	allowed := map[string]bool{"none": true, "github": true, "portfolio": true, "certificate": true}
+	if !allowed[evType] {
+		return nil, errors.New("недопустимый тип подтверждения навыка")
+	}
+	verified := evType != "none" && in.EvidenceURL != ""
+
+	var us domain.UserSkill
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO user_skills (user_id, skill_id, level, evidence_type, evidence_url, verified)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (user_id, skill_id) DO UPDATE SET
+			level = EXCLUDED.level,
+			evidence_type = CASE WHEN user_skills.evidence_type = 'peer_review' THEN user_skills.evidence_type ELSE EXCLUDED.evidence_type END,
+			evidence_url = CASE WHEN EXCLUDED.evidence_url <> '' THEN EXCLUDED.evidence_url ELSE user_skills.evidence_url END,
+			verified = (user_skills.verified OR EXCLUDED.verified)
+		RETURNING id, user_id, skill_id, level, evidence_type, COALESCE(evidence_url, ''), verified
+	`, userID, in.SkillID, in.Level, evType, in.EvidenceURL, verified).Scan(
+		&us.ID, &us.UserID, &us.SkillID, &us.Level, &us.EvidenceType, &us.EvidenceURL, &us.Verified,
+	)
+	if err != nil {
+		return nil, err
+	}
+	_ = r.pool.QueryRow(ctx, `SELECT name, category FROM skills WHERE id = $1`, us.SkillID).Scan(&us.SkillName, &us.Category)
+
+	// Keep legacy users.skills text array in sync for search
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE users
+		SET skills = COALESCE((
+			SELECT array_agg(s.name ORDER BY s.name)
+			FROM user_skills us
+			JOIN skills s ON s.id = us.skill_id
+			WHERE us.user_id = $1
+		), '{}')
+		WHERE id = $1
+	`, userID)
+
+	return &us, nil
+}
+
+func (r *PostgresSmartMatchingRepo) DeleteUserSkill(ctx context.Context, userID, skillID int64) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM user_skills WHERE user_id = $1 AND skill_id = $2`, userID, skillID)
+	if err != nil {
+		return err
+	}
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE users
+		SET skills = COALESCE((
+			SELECT array_agg(s.name ORDER BY s.name)
+			FROM user_skills us
+			JOIN skills s ON s.id = us.skill_id
+			WHERE us.user_id = $1
+		), '{}')
+		WHERE id = $1
+	`, userID)
+	return nil
+}
+
+func (r *PostgresSmartMatchingRepo) UpdateUserAvailabilityAndPortfolio(ctx context.Context, userID int64, hoursPerWeek *int, portfolioURL *string) error {
+	if hoursPerWeek != nil {
+		if *hoursPerWeek < 1 || *hoursPerWeek > 168 {
+			return errors.New("часы в неделю должны быть от 1 до 168")
+		}
+		_, err := r.pool.Exec(ctx, `
+			INSERT INTO user_availability (user_id, hours_per_week)
+			VALUES ($1, $2)
+			ON CONFLICT (user_id) DO UPDATE SET hours_per_week = EXCLUDED.hours_per_week
+		`, userID, *hoursPerWeek)
+		if err != nil {
+			return err
+		}
+	}
+	if portfolioURL != nil {
+		_, err := r.pool.Exec(ctx, `UPDATE users SET portfolio_url = $1, updated_at = NOW() WHERE id = $2`, *portfolioURL, userID)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *PostgresSmartMatchingRepo) GetCuratorDashboard(ctx context.Context) (*domain.CuratorDashboardData, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, title, COALESCE(status, 'open'), COALESCE(deadline, end_date)
+		FROM projects
+		WHERE deleted_at IS NULL
+		ORDER BY created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	data := &domain.CuratorDashboardData{
+		Projects: []domain.CuratorProjectHealth{},
+	}
+	now := time.Now().UTC()
+
+	for rows.Next() {
+		var ph domain.CuratorProjectHealth
+		if err := rows.Scan(&ph.ProjectID, &ph.Title, &ph.Status, &ph.Deadline); err != nil {
+			return nil, err
+		}
+		data.TotalProjects++
+		if ph.Status != "completed" {
+			data.ActiveProjects++
+		}
+		if ph.Status != "completed" && ph.Deadline != nil && ph.Deadline.Before(now) {
+			ph.IsOverdue = true
+			data.OverdueProjects++
+		}
+
+		// Task stats
+		_ = r.pool.QueryRow(ctx, `
+			SELECT COUNT(*), COUNT(*) FILTER (WHERE UPPER(status) != 'DONE')
+			FROM tasks
+			WHERE project_id = $1 AND deleted_at IS NULL
+		`, ph.ProjectID).Scan(&ph.TotalTasks, &ph.OverdueTasks)
+		if !ph.IsOverdue {
+			ph.OverdueTasks = 0
+		}
+
+		// Team member activity
+		mRows, err := r.pool.Query(ctx, `
+			SELECT tm.user_id, u.username, pr.title,
+			       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = tm.project_id AND t.assigned_to = tm.user_id AND UPPER(t.status) = 'DONE' AND t.deleted_at IS NULL) as tasks_done,
+			       (SELECT COUNT(*) FROM peer_reviews pv WHERE pv.project_id = tm.project_id AND pv.author_id = tm.user_id) as reviews_given
+			FROM team_members tm
+			JOIN users u ON u.id = tm.user_id
+			JOIN project_roles pr ON pr.id = tm.role_id
+			WHERE tm.project_id = $1
+			ORDER BY u.username
+		`, ph.ProjectID)
+		ph.Members = []domain.CuratorMemberActivity{}
+		if err == nil {
+			for mRows.Next() {
+				var ma domain.CuratorMemberActivity
+				if err := mRows.Scan(&ma.UserID, &ma.Username, &ma.RoleTitle, &ma.TasksDone, &ma.ReviewsGiven); err == nil {
+					if ph.Status == "completed" {
+						ma.IsInactive = ma.ReviewsGiven == 0 && len(ph.Members) > 0
+					} else {
+						ma.IsInactive = ph.TotalTasks > 0 && ma.TasksDone == 0
+					}
+					ph.Members = append(ph.Members, ma)
+				}
+			}
+			mRows.Close()
+		}
+		ph.TeamSize = len(ph.Members)
+
+		// Peer reviews check
+		if ph.Status == "completed" && ph.TeamSize > 1 {
+			expectedReviews := ph.TeamSize * (ph.TeamSize - 1)
+			var actualReviews int
+			_ = r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM peer_reviews WHERE project_id = $1`, ph.ProjectID).Scan(&actualReviews)
+			ph.PeerReviewsOK = actualReviews >= expectedReviews
+			for i := range ph.Members {
+				if ph.Members[i].ReviewsGiven < ph.TeamSize-1 {
+					ph.Members[i].IsInactive = true
+				}
+			}
+		} else {
+			ph.PeerReviewsOK = ph.Status != "completed"
+		}
+
+		data.Projects = append(data.Projects, ph)
+	}
+
+	return data, nil
 }
 

@@ -3,11 +3,25 @@ package domain
 import "time"
 
 type SignUpInput struct {
-	Username string   `json:"username" validate:"required,min=3,max=30"`
-	Email    string   `json:"email"    validate:"required,email"`
-	Password string   `json:"password" validate:"required,min=8"`
-	Skills   []string `json:"skills,omitempty"`
-	Bio      string   `json:"bio,omitempty"`
+	Username     string   `json:"username" validate:"required,min=3,max=30"`
+	Email        string   `json:"email"    validate:"required,email"`
+	Password     string   `json:"password" validate:"required,min=8"`
+	Role         string   `json:"role,omitempty" validate:"omitempty,oneof=student author curator"`
+	PortfolioURL string   `json:"portfolio_url,omitempty"`
+	Skills       []string `json:"skills,omitempty"`
+	Bio          string   `json:"bio,omitempty"`
+}
+
+type UserSkillInput struct {
+	SkillID      int64  `json:"skill_id" binding:"required"`
+	Level        int    `json:"level" binding:"required,min=1,max=5"`
+	EvidenceType string `json:"evidence_type"`
+	EvidenceURL  string `json:"evidence_url"`
+}
+
+type UpdateAvailabilityPortfolioInput struct {
+	HoursPerWeek *int    `json:"hours_per_week"`
+	PortfolioURL *string `json:"portfolio_url"`
 }
 
 type SignInInput struct {
