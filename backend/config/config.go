@@ -154,11 +154,16 @@ func Load() {
 		defaultPolling = false
 	}
 
+	defaultRedis := "localhost:6379"
+	if os.Getenv("RENDER") != "" {
+		defaultRedis = ""
+	}
+
 	cfg := &Config{
 		ServerPort:            getEnv("PORT", getEnv("SERVER_PORT", "8080")),
 		AppPublicURL:          strings.TrimRight(getEnv("APP_PUBLIC_URL", "http://localhost:5173"), "/"),
 		PostgresDSN:           postgresDSN,
-		RedisAddr:             getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisAddr:             getEnv("REDIS_ADDR", defaultRedis),
 		RedisPassword:         getEnv("REDIS_PASSWORD", ""),
 		JWTSecret:             jwtSecret,
 		RefreshSecret:         refreshSecret,
