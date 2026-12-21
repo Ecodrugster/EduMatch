@@ -377,6 +377,9 @@ export default function ProfilePage() {
             </div>
           )}
 
+          {/* Telegram Bot Integration Card (prominent near top of profile) */}
+          <TelegramBotCard pendingInvites={pendingInvites} />
+
           {/* Verified Skills Section */}
           <div className="my-6">
             <div className="flex items-center gap-2 mb-3">
@@ -532,9 +535,6 @@ export default function ProfilePage() {
               </div>
             </form>
           )}
-
-          {/* Telegram Bot Integration Card */}
-          <TelegramBotCard pendingInvites={pendingInvites} />
 
           {/* Project Track Record Section */}
           <div className="my-6 pt-6 border-t border-gray-100 dark:border-gray-800">

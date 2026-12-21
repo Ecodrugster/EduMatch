@@ -237,7 +237,7 @@ export default function ProjectDetailsPage() {
         )}
         
         {/* Smart Team Builder & Project Workspace Area */}
-        <div className="mt-2 bg-white/80 dark:bg-slate-900/40 border border-slate-200/50 dark:border-slate-800/80 p-6 rounded-2xl shadow-xl backdrop-blur-xl">
+        <div className="mt-2 bg-white/95 dark:bg-slate-900/90 border border-slate-200/70 dark:border-slate-800/80 p-4 sm:p-6 rounded-2xl shadow-xl">
           <div className="flex flex-wrap bg-slate-100 dark:bg-slate-950/40 rounded-xl p-1 border border-slate-200/30 dark:border-slate-850 gap-1 mb-6 max-w-fit">
             <button
               onClick={() => setTab('candidates')}
@@ -297,7 +297,7 @@ export default function ProjectDetailsPage() {
           {tab === 'team_builder' && <TeamVariantsTab projectId={projectId} isOwner={isOwner} />}
           {tab === 'peer_review' && <PeerReviewTab project={project} isOwner={isOwner} />}
           {tab === 'chat' && (isOwner || isMember) && <Chat projectId={projectId} />}
-          {tab === 'tasks' && (isOwner || isMember) && <div className="h-[600px]"><KanbanBoard projectId={projectId} /></div>}
+          {tab === 'tasks' && (isOwner || isMember) && <div className="min-h-[420px]"><KanbanBoard projectId={projectId} /></div>}
           {tab === 'documents' && (isOwner || isMember) && <DocumentsTab projectId={projectId} isOwner={isOwner} currentUserId={userId} />}
         </div>
       </div>

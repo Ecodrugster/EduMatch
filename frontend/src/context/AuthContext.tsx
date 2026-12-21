@@ -27,6 +27,26 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [userRole, setUserRole] = useState<UserRole | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
 
+  const applyToken = (token: string | null) => {
+    if (token) {
+      axiosInstance.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      try {
+        const payload = jwtDecode<AccessTokenPayload>(token);
+        setUserId(payload.user_id);
+        setUserRole(payload.role || 'student');
+      } catch {
+        setUserId(null);
+        setUserRole(null);
+      }
+      setAccessToken(token);
+    } else {
+      delete axiosInstance.defaults.headers.common['Authorization'];
+      setAccessToken(null);
+      setUserId(null);
+      setUserRole(null);
+    }
+  };
+
   // attempt silent refresh on mount
   useEffect(() => {
     const rToken = localStorage.getItem('refresh_token');
@@ -36,10 +56,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     axiosInstance.post('/auth/refresh', { refresh_token: rToken })
       .then(res => {
-        setAccessToken(res.data.access_token);
+        applyToken(res.data.access_token);
       })
       .catch(() => {
-        setAccessToken(null);
+        applyToken(null);
         localStorage.removeItem('refresh_token');
       })
       .finally(() => {
@@ -47,30 +67,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       });
   }, []);
 
-  // decode token when it changes
-  useEffect(() => {
-    if (accessToken) {
-      const payload = jwtDecode<AccessTokenPayload>(accessToken);
-      setUserId(payload.user_id);
-      setUserRole(payload.role || 'student');
-    } else {
-      setUserId(null);
-      setUserRole(null);
-    }
-  }, [accessToken]);
-
   const login = async (email: string, password: string) => {
     const response = await axiosInstance.post('/auth/login', { email, password });
-    setAccessToken(response.data.access_token);
+    applyToken(response.data.access_token);
     localStorage.setItem('refresh_token', response.data.refresh_token);
   };
 
   const logout = () => {
-    setAccessToken(null);
-    setUserId(null);
-    setUserRole(null);
+    applyToken(null);
     localStorage.removeItem('refresh_token');
-    // optionally call backend logout endpoint
     axiosInstance.post('/auth/logout').catch(() => {});
   };
 
@@ -95,8 +100,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           try {
             const refreshRes = await axiosInstance.post('/auth/refresh', { refresh_token: rToken });
             const newAccess = refreshRes.data.access_token;
-            setAccessToken(newAccess);
-            // retry original request
+            applyToken(newAccess);
             if (err.config.headers) {
               err.config.headers.set('Authorization', `Bearer ${newAccess}`);
             }

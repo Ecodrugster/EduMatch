@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"edumatch/config"
+	"edumatch/internal/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -47,7 +48,11 @@ func main() {
 
 	ctx := context.Background()
 
-	fmt.Println("🌱 Seeding database for Smart Team Builder...")
+	if err := migrations.ApplyLatest(ctx, pool); err != nil {
+		log.Fatalf("failed to ensure migrations before seed: %v", err)
+	}
+
+	fmt.Println("🌱 Seeding database for EduMatch...")
 
 	// 1. Skills
 	skills := []skillDef{
@@ -511,125 +516,263 @@ func main() {
 	}
 	fmt.Printf("✓ %d students seeded with availability and verified/unverified skills\n", len(students))
 
-	// 3. Seed 2 Projects with Roles and Requirements
+	// 3. Seed 6 Projects with Roles, Teams, Tasks, Invites, and Peer Reviews
 	authorID := userIDMap["alex_author"]
 
-	// Project 1: «Сервис аренды»
+	// Clean helper for role requirements
+	type reqSpec struct {
+		skill    string
+		minLevel int
+		weight   int
+	}
+	createRole := func(projectID int64, title string, hours int, reqs ...reqSpec) int64 {
+		var rid int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO project_roles (project_id, title, hours_per_week)
+			VALUES ($1, $2, $3) RETURNING id
+		`, projectID, title, hours).Scan(&rid); err != nil {
+			log.Fatalf("failed to create role %s: %v", title, err)
+		}
+		for _, rq := range reqs {
+			insertReq(ctx, pool, rid, skillIDMap[rq.skill], rq.minLevel, rq.weight)
+		}
+		return rid
+	}
+
+	// ---- Project 1: «Сервис аренды» (open, 3 open roles for live Smart Team Builder demo) ----
+	start1 := now.AddDate(0, 0, -5)
 	deadline1 := now.AddDate(0, 2, 0)
-	var proj1ID int64
-	err = pool.QueryRow(ctx, `
-		INSERT INTO projects (owner_id, title, description, skills_required, is_open, status, deadline, end_date, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, true, 'open', $5, $5, $6, $7)
-		ON CONFLICT (id) DO NOTHING
-		RETURNING id
-	`, authorID, "Сервис аренды", "Платформа для краткосрочной и долгосрочной аренды студенческого оборудования и инвентаря.", []string{"React", "TypeScript", "Go", "PostgreSQL", "Figma", "UI/UX"}, deadline1, now, now).Scan(&proj1ID)
-	if err != nil {
-		// retrieve if already exists
-		_ = pool.QueryRow(ctx, `SELECT id FROM projects WHERE title = $1 LIMIT 1`, "Сервис аренды").Scan(&proj1ID)
-	}
+	proj1ID := upsertProject(ctx, pool, authorID,
+		"Сервис аренды",
+		"Платформа для краткосрочной и долгосрочной аренды студенческого оборудования и инвентаря.",
+		[]string{"React", "TypeScript", "Go", "PostgreSQL", "Figma", "UI/UX"},
+		"open", true, start1, deadline1,
+	)
+	resetProjectData(ctx, pool, proj1ID)
+	createRole(proj1ID, "Frontend разработчик", 20, reqSpec{"React", 4, 3}, reqSpec{"TypeScript", 3, 2}, reqSpec{"HTML/CSS", 3, 1})
+	createRole(proj1ID, "Backend разработчик", 20, reqSpec{"Go", 3, 3}, reqSpec{"PostgreSQL", 3, 2}, reqSpec{"Docker", 2, 1})
+	createRole(proj1ID, "UI/UX дизайнер", 15, reqSpec{"Figma", 4, 3}, reqSpec{"UI/UX", 3, 2})
+	fmt.Println("✓ Project 1 'Сервис аренды' seeded (3 open roles for matching demo)")
 
-	if proj1ID > 0 {
-		// Clear old roles if any
-		_, _ = pool.Exec(ctx, `DELETE FROM project_roles WHERE project_id = $1`, proj1ID)
-
-		// Role 1: Frontend разработчик (20 ч/нед)
-		var r1ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'Frontend разработчик', 20) RETURNING id
-		`, proj1ID).Scan(&r1ID)
-
-		// Requirements: React (min 4, weight 3), TypeScript (min 3, weight 2), HTML/CSS (min 3, weight 1)
-		insertReq(ctx, pool, r1ID, skillIDMap["React"], 4, 3)
-		insertReq(ctx, pool, r1ID, skillIDMap["TypeScript"], 3, 2)
-		insertReq(ctx, pool, r1ID, skillIDMap["HTML/CSS"], 3, 1)
-
-		// Role 2: Backend разработчик (20 ч/нед)
-		var r2ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'Backend разработчик', 20) RETURNING id
-		`, proj1ID).Scan(&r2ID)
-
-		// Requirements: Go (min 3, weight 3), PostgreSQL (min 3, weight 2), Docker (min 2, weight 1)
-		insertReq(ctx, pool, r2ID, skillIDMap["Go"], 3, 3)
-		insertReq(ctx, pool, r2ID, skillIDMap["PostgreSQL"], 3, 2)
-		insertReq(ctx, pool, r2ID, skillIDMap["Docker"], 2, 1)
-
-		// Role 3: UI/UX дизайнер (15 ч/нед)
-		var r3ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'UI/UX дизайнер', 15) RETURNING id
-		`, proj1ID).Scan(&r3ID)
-
-		// Requirements: Figma (min 4, weight 3), UI/UX (min 3, weight 2)
-		insertReq(ctx, pool, r3ID, skillIDMap["Figma"], 4, 3)
-		insertReq(ctx, pool, r3ID, skillIDMap["UI/UX"], 3, 2)
-
-		fmt.Printf("✓ Project 1 'Сервис аренды' seeded with 3 roles (Frontend, Backend, Design)\n")
-	}
-
-	// Project 2: «Платформа онлайн-курсов»
+	// ---- Project 2: «Платформа онлайн-курсов» (open, 4 roles, 2 assigned + 2 open + tasks) ----
+	start2 := now.AddDate(0, 0, -10)
 	deadline2 := now.AddDate(0, 3, 0)
-	var proj2ID int64
-	err = pool.QueryRow(ctx, `
-		INSERT INTO projects (owner_id, title, description, skills_required, is_open, status, deadline, end_date, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, true, 'open', $5, $5, $6, $7)
-		ON CONFLICT (id) DO NOTHING
-		RETURNING id
-	`, authorID, "Платформа онлайн-курсов", "Интерактивная образовательная система с тестированием и автопроверкой кода.", []string{"React", "Node.js", "PostgreSQL", "QA Testing", "Docker", "Linux"}, deadline2, now, now).Scan(&proj2ID)
-	if err != nil {
-		_ = pool.QueryRow(ctx, `SELECT id FROM projects WHERE title = $1 LIMIT 1`, "Платформа онлайн-курсов").Scan(&proj2ID)
-	}
+	proj2ID := upsertProject(ctx, pool, authorID,
+		"Платформа онлайн-курсов",
+		"Интерактивная образовательная система с тестированием, видеолекциями и автопроверкой кода.",
+		[]string{"React", "Node.js", "PostgreSQL", "QA Testing", "Docker", "Linux"},
+		"open", true, start2, deadline2,
+	)
+	resetProjectData(ctx, pool, proj2ID)
+	p2r1 := createRole(proj2ID, "Fullstack разработчик", 25, reqSpec{"React", 3, 2}, reqSpec{"Node.js", 3, 2}, reqSpec{"PostgreSQL", 3, 1})
+	p2r2 := createRole(proj2ID, "QA Инженер", 15, reqSpec{"QA Testing", 3, 3}, reqSpec{"Git", 3, 1})
+	p2r3 := createRole(proj2ID, "DevOps специалист", 15, reqSpec{"Docker", 3, 3}, reqSpec{"Linux", 3, 2})
+	p2r4 := createRole(proj2ID, "Project Manager", 10, reqSpec{"UI/UX", 2, 2}, reqSpec{"Git", 2, 1})
+	assignMember(ctx, pool, proj2ID, p2r1, userIDMap["sergey_busy"], now.AddDate(0, 0, -8))
+	assignMember(ctx, pool, proj2ID, p2r3, userIDMap["daniil_devops"], now.AddDate(0, 0, -7))
+	createPendingInvite(ctx, pool, p2r2, userIDMap["polina_qa"], now.Add(-6*time.Hour))
+	createPendingInvite(ctx, pool, p2r4, userIDMap["alina_pm"], now.Add(-4*time.Hour))
+	seedTask(ctx, pool, proj2ID, "Настроить CI/CD и Docker Compose", "Сборка контейнеров для автопроверки кода", "DONE", userIDMap["daniil_devops"], now.AddDate(0, 0, -6))
+	seedTask(ctx, pool, proj2ID, "Сверстать каталог курсов и фильтры", "Карточки курсов, прогресс прохождения", "IN_PROGRESS", userIDMap["sergey_busy"], now.AddDate(0, 0, -5))
+	seedTask(ctx, pool, proj2ID, "Подготовить тест-план регрессии", "Покрыть ключевые пользовательские сценарии", "TODO", 0, now.AddDate(0, 0, -3))
+	fmt.Println("✓ Project 2 'Платформа онлайн-курсов' seeded (2 members, 2 open roles, 3 tasks)")
 
-	if proj2ID > 0 {
-		_, _ = pool.Exec(ctx, `DELETE FROM project_roles WHERE project_id = $1`, proj2ID)
+	// ---- Project 3: «Умное расписание вуза» (open, deadline in 24h + 3 members + stale pending invite for Telegram reminder demo) ----
+	start3 := now.AddDate(0, -1, 0)
+	deadline3 := now.Add(24 * time.Hour)
+	proj3ID := upsertProject(ctx, pool, authorID,
+		"Умное расписание вуза",
+		"Мобильный и веб-сервис расписания занятий с уведомлениями о заменах аудиторий и свободными слотами для командных встреч.",
+		[]string{"React", "Go", "PostgreSQL", "Figma", "QA Testing"},
+		"open", true, start3, deadline3,
+	)
+	resetProjectData(ctx, pool, proj3ID)
+	p3r1 := createRole(proj3ID, "Frontend разработчик", 20, reqSpec{"React", 3, 3}, reqSpec{"HTML/CSS", 3, 2})
+	p3r2 := createRole(proj3ID, "Backend разработчик", 20, reqSpec{"Go", 4, 3}, reqSpec{"PostgreSQL", 3, 2})
+	p3r3 := createRole(proj3ID, "UI/UX дизайнер", 15, reqSpec{"Figma", 4, 3}, reqSpec{"UI/UX", 4, 2})
+	p3r4 := createRole(proj3ID, "QA Инженер", 10, reqSpec{"QA Testing", 3, 3}, reqSpec{"Git", 2, 1})
+	assignMember(ctx, pool, proj3ID, p3r1, userIDMap["veronika_frontend"], now.AddDate(0, 0, -20))
+	assignMember(ctx, pool, proj3ID, p3r2, userIDMap["ilya_go_hacker"], now.AddDate(0, 0, -20))
+	assignMember(ctx, pool, proj3ID, p3r3, userIDMap["olesya_figma_pro"], now.AddDate(0, 0, -19))
+	// Pending invite older than 24h so scheduled Telegram invite reminder picks it up!
+	createPendingInvite(ctx, pool, p3r4, userIDMap["valeria_tester"], now.Add(-30*time.Hour))
+	seedTask(ctx, pool, proj3ID, "Парсер расписания факультетов", "Импорт таблиц расписания в PostgreSQL", "DONE", userIDMap["ilya_go_hacker"], now.AddDate(0, 0, -18))
+	seedTask(ctx, pool, proj3ID, "Макет мобильной сетки расписания", "Светлая и тёмная тема в Figma", "DONE", userIDMap["olesya_figma_pro"], now.AddDate(0, 0, -17))
+	seedTask(ctx, pool, proj3ID, "Календарь замен и фильтры групп", "Отображение актуальных аудиторий", "DONE", userIDMap["veronika_frontend"], now.AddDate(0, 0, -12))
+	seedTask(ctx, pool, proj3ID, "Финальное тестирование перед сдачей", "Проверка на мобильных экранах", "IN_PROGRESS", userIDMap["veronika_frontend"], now.AddDate(0, 0, -2))
+	fmt.Println("✓ Project 3 'Умное расписание вуза' seeded (3 members, deadline in 24h, stale invite)")
 
-		// Role 1: Fullstack разработчик (25 ч/нед)
-		var r1ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'Fullstack разработчик', 25) RETURNING id
-		`, proj2ID).Scan(&r1ID)
-		insertReq(ctx, pool, r1ID, skillIDMap["React"], 3, 2)
-		insertReq(ctx, pool, r1ID, skillIDMap["Node.js"], 3, 2)
-		insertReq(ctx, pool, r1ID, skillIDMap["PostgreSQL"], 3, 1)
+	// ---- Project 4: «Студенческий маркетплейс конспектов» (open & OVERDUE for Curator Dashboard demo!) ----
+	start4 := now.AddDate(0, -2, 0)
+	deadline4 := now.AddDate(0, 0, -5) // 5 days overdue
+	proj4ID := upsertProject(ctx, pool, authorID,
+		"Студенческий маркетплейс конспектов",
+		"База проверенных конспектов, шпаргалок и лабораторных гайдов с рейтингом качества и поиском по дисциплинам.",
+		[]string{"Vue.js", "Python", "Django", "PostgreSQL", "Docker"},
+		"open", true, start4, deadline4,
+	)
+	resetProjectData(ctx, pool, proj4ID)
+	p4r1 := createRole(proj4ID, "Frontend разработчик (Vue)", 20, reqSpec{"Vue.js", 4, 3}, reqSpec{"Tailwind CSS", 3, 2})
+	p4r2 := createRole(proj4ID, "Backend разработчик (Python)", 20, reqSpec{"Python", 4, 3}, reqSpec{"Django", 4, 2}, reqSpec{"PostgreSQL", 3, 1})
+	p4r3 := createRole(proj4ID, "DevOps специалист", 15, reqSpec{"Docker", 3, 3}, reqSpec{"Linux", 3, 2})
+	assignMember(ctx, pool, proj4ID, p4r1, userIDMap["anastasia_vue_dev"], now.AddDate(0, -1, -15))
+	assignMember(ctx, pool, proj4ID, p4r2, userIDMap["egor_python_dev"], now.AddDate(0, -1, -15))
+	assignMember(ctx, pool, proj4ID, p4r3, userIDMap["roman_docker_fan"], now.AddDate(0, -1, -14))
+	seedTask(ctx, pool, proj4ID, "Верстка каталога конспектов", "Карточки предметов и теги", "DONE", userIDMap["anastasia_vue_dev"], now.AddDate(0, -1, -10))
+	seedTask(ctx, pool, proj4ID, "Страница предпросмотра PDF", "Адаптивный просмотр на телефоне", "DONE", userIDMap["anastasia_vue_dev"], now.AddDate(0, -1, -5))
+	seedTask(ctx, pool, proj4ID, "Деплой контейнеров и бэкап БД", "Docker + cron бэкап PostgreSQL", "DONE", userIDMap["roman_docker_fan"], now.AddDate(0, -1, -3))
+	seedTask(ctx, pool, proj4ID, "API модерации и рейтинга конспектов", "Эндпоинты жалоб и оценок", "IN_PROGRESS", userIDMap["egor_python_dev"], now.AddDate(0, 0, -14))
+	seedTask(ctx, pool, proj4ID, "Полнотекстовый поиск по дисциплинам", "Индексы PostgreSQL + Django ORM", "TODO", userIDMap["egor_python_dev"], now.AddDate(0, 0, -10))
+	fmt.Println("✓ Project 4 'Студенческий маркетплейс конспектов' seeded (3 members, overdue for Curator Dashboard)")
 
-		// Role 2: QA Инженер (15 ч/нед)
-		var r2ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'QA Инженер', 15) RETURNING id
-		`, proj2ID).Scan(&r2ID)
-		insertReq(ctx, pool, r2ID, skillIDMap["QA Testing"], 3, 3)
-		insertReq(ctx, pool, r2ID, skillIDMap["Git"], 3, 1)
+	// ---- Project 5: «AI-ассистент для подготовки к экзаменам» (COMPLETED with full Peer Reviews & Track Record!) ----
+	start5 := now.AddDate(0, -3, 0)
+	deadline5 := now.AddDate(0, 0, -14)
+	proj5ID := upsertProject(ctx, pool, authorID,
+		"AI-ассистент для подготовки к экзаменам",
+		"Интерактивный тренажёр билетов с генерацией карточек повторения, разбором ошибок и статистикой готовности к сессии.",
+		[]string{"React", "Node.js", "Express", "PostgreSQL", "Figma"},
+		"completed", false, start5, deadline5,
+	)
+	resetProjectData(ctx, pool, proj5ID)
+	p5r1 := createRole(proj5ID, "Fullstack разработчик", 25, reqSpec{"React", 4, 3}, reqSpec{"Node.js", 4, 2})
+	p5r2 := createRole(proj5ID, "Backend разработчик (Node.js)", 20, reqSpec{"Node.js", 4, 3}, reqSpec{"Express", 4, 2}, reqSpec{"PostgreSQL", 3, 2})
+	p5r3 := createRole(proj5ID, "UI/UX дизайнер", 15, reqSpec{"Figma", 4, 3}, reqSpec{"UI/UX", 3, 2})
+	assignMember(ctx, pool, proj5ID, p5r1, userIDMap["nikita_fullstack"], now.AddDate(0, -2, -25))
+	assignMember(ctx, pool, proj5ID, p5r2, userIDMap["denis_node_dev"], now.AddDate(0, -2, -25))
+	assignMember(ctx, pool, proj5ID, p5r3, userIDMap["artem_designer_mid"], now.AddDate(0, -2, -24))
+	seedTask(ctx, pool, proj5ID, "Режим карточек и интервального повторения", "Алгоритм повторения сложных вопросов", "DONE", userIDMap["nikita_fullstack"], now.AddDate(0, -2, -10))
+	seedTask(ctx, pool, proj5ID, "REST API банков билетов и статистики", "Express + PostgreSQL миграции", "DONE", userIDMap["denis_node_dev"], now.AddDate(0, -2, -8))
+	seedTask(ctx, pool, proj5ID, "Дизайн-система тренажёра", "Компоненты прогресса и карточки", "DONE", userIDMap["artem_designer_mid"], now.AddDate(0, -2, -15))
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["nikita_fullstack"], userIDMap["denis_node_dev"], 5, 5, 5, 5, "Отличный чистый API, все задачи закрыты раньше дедлайна!")
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["nikita_fullstack"], userIDMap["artem_designer_mid"], 4, 5, 5, 5, "Удобный и понятный интерфейс, быстро вносил правки.")
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["denis_node_dev"], userIDMap["nikita_fullstack"], 5, 4, 5, 5, "Сильный fullstack, вытянул интеграцию фронтенда и бэкенда.")
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["denis_node_dev"], userIDMap["artem_designer_mid"], 4, 4, 5, 4, "Хорошие прототипы в Figma, комфортная коммуникация.")
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["artem_designer_mid"], userIDMap["nikita_fullstack"], 5, 5, 5, 5, "Вёрстка точь-в-точь по макетам, приятно работать в команде.")
+	seedPeerReview(ctx, pool, proj5ID, userIDMap["artem_designer_mid"], userIDMap["denis_node_dev"], 5, 5, 4, 5, "Стабильный бэкенд, ни одного падения на демо.")
+	fmt.Println("✓ Project 5 'AI-ассистент для подготовки к экзаменам' seeded (completed, 3 members, 6 peer reviews)")
 
-		// Role 3: DevOps специалист (15 ч/нед)
-		var r3ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'DevOps специалист', 15) RETURNING id
-		`, proj2ID).Scan(&r3ID)
-		insertReq(ctx, pool, r3ID, skillIDMap["Docker"], 3, 3)
-		insertReq(ctx, pool, r3ID, skillIDMap["Linux"], 3, 2)
+	// ---- Project 6: «Трекер привычек и спорт-челленджей» (open, 2 assigned incl. sergey_busy -> 2 active projects!) ----
+	start6 := now.AddDate(0, 0, -4)
+	deadline6 := now.AddDate(0, 1, 15)
+	proj6ID := upsertProject(ctx, pool, authorID,
+		"Трекер привычек и спорт-челленджей",
+		"Командные челленджи для студентов: ежедневные отметки, таблица лидеров факультетов и бейджи достижений.",
+		[]string{"React", "TypeScript", "Python", "QA Testing", "Figma"},
+		"open", true, start6, deadline6,
+	)
+	resetProjectData(ctx, pool, proj6ID)
+	p6r1 := createRole(proj6ID, "Frontend разработчик", 20, reqSpec{"React", 4, 3}, reqSpec{"TypeScript", 3, 2})
+	p6r2 := createRole(proj6ID, "Backend разработчик", 20, reqSpec{"Python", 3, 3}, reqSpec{"PostgreSQL", 3, 2})
+	p6r3 := createRole(proj6ID, "QA Инженер", 15, reqSpec{"QA Testing", 4, 3}, reqSpec{"Git", 3, 1})
+	// sergey_busy is now in 2 active projects (Project 2 + Project 6) -> automatically filtered out in candidate matching!
+	assignMember(ctx, pool, proj6ID, p6r1, userIDMap["sergey_busy"], now.AddDate(0, 0, -3))
+	assignMember(ctx, pool, proj6ID, p6r3, userIDMap["polina_qa"], now.AddDate(0, 0, -2))
+	createPendingInvite(ctx, pool, p6r2, userIDMap["egor_python_dev"], now.Add(-12*time.Hour))
+	seedTask(ctx, pool, proj6ID, "Лента челленджей и календарь серий", "Подсчёт streak-дней", "IN_PROGRESS", userIDMap["sergey_busy"], now.AddDate(0, 0, -2))
+	seedTask(ctx, pool, proj6ID, "Чек-лист тестирования уведомлений", "Сценарии начисления бейджей", "DONE", userIDMap["polina_qa"], now.AddDate(0, 0, -1))
+	fmt.Println("✓ Project 6 'Трекер привычек и спорт-челленджей' seeded (2 members incl. sergey_busy in 2 active projects)")
 
-		// Role 4: Project Manager (10 ч/нед)
-		var r4ID int64
-		_ = pool.QueryRow(ctx, `
-			INSERT INTO project_roles (project_id, title, hours_per_week)
-			VALUES ($1, 'Project Manager', 10) RETURNING id
-		`, proj2ID).Scan(&r4ID)
-		insertReq(ctx, pool, r4ID, skillIDMap["UI/UX"], 2, 2)
-		insertReq(ctx, pool, r4ID, skillIDMap["Git"], 2, 1)
-
-		fmt.Printf("✓ Project 2 'Платформа онлайн-курсов' seeded with 4 roles (Fullstack, QA, DevOps, PM)\n")
-	}
-
-	fmt.Println("\n🎉 Database successfully seeded with 18 skills, 29 users (curator, author, 27 students) and 2 projects!")
+	fmt.Println("\n🎉 Database successfully seeded with 18 skills, 29 users and 6 projects (teams, tasks, invites, peer reviews)!")
 	fmt.Println("👉 Author login:  author@edumatch.ru / password123")
 	fmt.Println("👉 Curator login: curator@edumatch.ru / password123")
 	fmt.Println("👉 Student login: ivan.react@edumatch.ru / password123")
+}
+
+func upsertProject(ctx context.Context, pool *pgxpool.Pool, ownerID int64, title, description string, skills []string, status string, isOpen bool, startDate, deadline time.Time) int64 {
+	now := time.Now().UTC()
+	var id int64
+	err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE title = $1 AND deleted_at IS NULL ORDER BY id ASC LIMIT 1`, title).Scan(&id)
+	if err == nil && id > 0 {
+		_, err = pool.Exec(ctx, `
+			UPDATE projects
+			SET owner_id = $1, description = $2, skills_required = $3, status = $4, is_open = $5,
+			    start_date = $6, deadline = $7, end_date = $7, updated_at = $8
+			WHERE id = $9
+		`, ownerID, description, skills, status, isOpen, startDate, deadline, now, id)
+		if err != nil {
+			log.Fatalf("failed to update project %s: %v", title, err)
+		}
+		return id
+	}
+
+	err = pool.QueryRow(ctx, `
+		INSERT INTO projects (owner_id, title, description, skills_required, is_open, status, start_date, deadline, end_date, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $9)
+		RETURNING id
+	`, ownerID, title, description, skills, isOpen, status, startDate, deadline, now).Scan(&id)
+	if err != nil {
+		log.Fatalf("failed to insert project %s: %v", title, err)
+	}
+	return id
+}
+
+func resetProjectData(ctx context.Context, pool *pgxpool.Pool, projectID int64) {
+	_, _ = pool.Exec(ctx, `DELETE FROM peer_reviews WHERE project_id = $1`, projectID)
+	_, _ = pool.Exec(ctx, `DELETE FROM team_members WHERE project_id = $1`, projectID)
+	_, _ = pool.Exec(ctx, `DELETE FROM members WHERE project_id = $1`, projectID)
+	_, _ = pool.Exec(ctx, `DELETE FROM tasks WHERE project_id = $1`, projectID)
+	_, _ = pool.Exec(ctx, `DELETE FROM project_roles WHERE project_id = $1`, projectID)
+}
+
+func assignMember(ctx context.Context, pool *pgxpool.Pool, projectID, roleID, userID int64, joinedAt time.Time) {
+	if userID == 0 {
+		return
+	}
+	_, err := pool.Exec(ctx, `
+		INSERT INTO team_members (project_id, role_id, user_id, joined_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (project_id, role_id) DO UPDATE SET user_id = EXCLUDED.user_id, joined_at = EXCLUDED.joined_at
+	`, projectID, roleID, userID, joinedAt)
+	if err != nil {
+		log.Printf("failed to assign team member uid=%d to proj=%d: %v", userID, projectID, err)
+	}
+	_, _ = pool.Exec(ctx, `
+		INSERT INTO members (project_id, user_id, joined_at)
+		SELECT $1, $2, $3
+		WHERE NOT EXISTS (SELECT 1 FROM members WHERE project_id = $1 AND user_id = $2 AND deleted_at IS NULL)
+	`, projectID, userID, joinedAt)
+}
+
+func createPendingInvite(ctx context.Context, pool *pgxpool.Pool, roleID, userID int64, createdAt time.Time) {
+	if userID == 0 {
+		return
+	}
+	_, err := pool.Exec(ctx, `
+		INSERT INTO invites (role_id, user_id, direction, status, created_at)
+		VALUES ($1, $2, 'invite', 'pending', $3)
+	`, roleID, userID, createdAt)
+	if err != nil {
+		log.Printf("failed to seed invite role=%d user=%d: %v", roleID, userID, err)
+	}
+}
+
+func seedTask(ctx context.Context, pool *pgxpool.Pool, projectID int64, title, description, status string, assignedTo int64, createdAt time.Time) {
+	var assigned *int64
+	if assignedTo > 0 {
+		assigned = &assignedTo
+	}
+	_, err := pool.Exec(ctx, `
+		INSERT INTO tasks (project_id, title, description, status, assigned_to, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6)
+	`, projectID, title, description, status, assigned, createdAt)
+	if err != nil {
+		log.Printf("failed to seed task %s: %v", title, err)
+	}
+}
+
+func seedPeerReview(ctx context.Context, pool *pgxpool.Pool, projectID, authorID, targetID int64, contrib, deadlines, comm, quality int, comment string) {
+	if authorID == 0 || targetID == 0 || authorID == targetID {
+		return
+	}
+	_, err := pool.Exec(ctx, `
+		INSERT INTO peer_reviews (project_id, author_id, target_id, contribution, deadlines, communication, quality, comment, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+		ON CONFLICT (project_id, author_id, target_id) DO NOTHING
+	`, projectID, authorID, targetID, contrib, deadlines, comm, quality, comment)
+	if err != nil {
+		log.Printf("failed to seed peer review: %v", err)
+	}
 }
 
 func insertReq(ctx context.Context, pool *pgxpool.Pool, roleID, skillID int64, minLevel, weight int) {
