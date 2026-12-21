@@ -661,33 +661,48 @@ func (s *TelegramService) StartBackgroundWorkers(ctx context.Context) {
 		}
 	}()
 
-	// Long polling goroutine for real Telegram Bot API updates
-	if s.client != nil && s.client.IsConfigured() && s.cfg.PollingEnabled {
-		go func() {
-			log.Printf("🤖 Telegram Bot long polling started for @%s", s.cfg.BotUsername)
-			var offset int64
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				default:
+	// Telegram update transport: auto-register webhook on Render/cloud OR run long polling locally/VPS
+	if s.client != nil && s.client.IsConfigured() {
+		if !s.cfg.PollingEnabled && s.cfg.WebhookURL != "" {
+			go func() {
+				if err := s.client.SetWebhook(ctx, s.cfg.WebhookURL, s.cfg.WebhookSecret); err != nil {
+					log.Printf("⚠️ Telegram setWebhook (%s) failed: %v", s.cfg.WebhookURL, err)
+				} else {
+					log.Printf("🤖 Telegram Bot webhook registered at %s for @%s", s.cfg.WebhookURL, s.cfg.BotUsername)
 				}
-				updates, err := s.client.GetUpdates(ctx, offset, 25)
-				if err != nil {
-					log.Printf("Telegram getUpdates error: %v", err)
-					time.Sleep(5 * time.Second)
-					continue
+			}()
+		} else if s.cfg.PollingEnabled {
+			go func() {
+				if err := s.client.DeleteWebhook(ctx); err != nil {
+					log.Printf("⚠️ Telegram deleteWebhook before polling warning: %v", err)
 				}
-				for _, upd := range updates {
-					if upd.UpdateID >= offset {
-						offset = upd.UpdateID + 1
+				log.Printf("🤖 Telegram Bot long polling started for @%s", s.cfg.BotUsername)
+				var offset int64
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					default:
 					}
-					if _, err := s.HandleUpdate(ctx, upd); err != nil {
-						log.Printf("Telegram HandleUpdate error: %v", err)
+					updates, err := s.client.GetUpdates(ctx, offset, 25)
+					if err != nil {
+						log.Printf("Telegram getUpdates error: %v", err)
+						time.Sleep(5 * time.Second)
+						continue
+					}
+					for _, upd := range updates {
+						if upd.UpdateID >= offset {
+							offset = upd.UpdateID + 1
+						}
+						if _, err := s.HandleUpdate(ctx, upd); err != nil {
+							log.Printf("Telegram HandleUpdate error: %v", err)
+						}
 					}
 				}
-			}
-		}()
+			}()
+		} else {
+			log.Printf("🤖 Telegram Bot configured for @%s in manual webhook mode", s.cfg.BotUsername)
+		}
 	} else {
 		log.Println("ℹ️ Telegram Bot running in webhook/simulator mode (set TELEGRAM_BOT_TOKEN in .env for live Bot API delivery)")
 	}

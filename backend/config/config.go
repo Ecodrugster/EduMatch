@@ -27,6 +27,7 @@ type MatchingConfig struct {
 type TelegramConfig struct {
 	BotToken                string
 	BotUsername             string
+	WebhookURL              string
 	WebhookSecret           string
 	PollingEnabled          bool
 	LinkTTLMinutes          int
@@ -142,6 +143,17 @@ func Load() {
 	defMatch := DefaultMatchingConfig()
 	defTg := DefaultTelegramConfig()
 
+	webhookURL := strings.TrimSpace(getEnv("TELEGRAM_WEBHOOK_URL", ""))
+	if webhookURL == "" {
+		if renderURL := strings.TrimRight(strings.TrimSpace(getEnv("RENDER_EXTERNAL_URL", "")), "/"); renderURL != "" {
+			webhookURL = renderURL + "/api/telegram/webhook"
+		}
+	}
+	defaultPolling := defTg.PollingEnabled
+	if webhookURL != "" {
+		defaultPolling = false
+	}
+
 	cfg := &Config{
 		ServerPort:            getEnv("PORT", getEnv("SERVER_PORT", "8080")),
 		AppPublicURL:          strings.TrimRight(getEnv("APP_PUBLIC_URL", "http://localhost:5173"), "/"),
@@ -168,8 +180,9 @@ func Load() {
 		Telegram: TelegramConfig{
 			BotToken:                strings.TrimSpace(getEnv("TELEGRAM_BOT_TOKEN", "")),
 			BotUsername:             strings.TrimPrefix(strings.TrimSpace(getEnv("TELEGRAM_BOT_USERNAME", defTg.BotUsername)), "@"),
+			WebhookURL:              webhookURL,
 			WebhookSecret:           strings.TrimSpace(getEnv("TELEGRAM_WEBHOOK_SECRET", "")),
-			PollingEnabled:          parseBool("TELEGRAM_POLLING_ENABLED", defTg.PollingEnabled),
+			PollingEnabled:          parseBool("TELEGRAM_POLLING_ENABLED", defaultPolling),
 			LinkTTLMinutes:          parseInt("TELEGRAM_LINK_TTL_MINUTES", defTg.LinkTTLMinutes),
 			ReminderIntervalMinutes: parseInt("TELEGRAM_REMINDER_INTERVAL_MINUTES", defTg.ReminderIntervalMinutes),
 			DeadlineReminderHours:   parseInt("TELEGRAM_DEADLINE_REMINDER_HOURS", defTg.DeadlineReminderHours),

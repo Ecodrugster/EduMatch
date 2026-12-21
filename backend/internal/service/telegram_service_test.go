@@ -224,6 +224,12 @@ func (f *fakeTelegramClient) EditMessageText(ctx context.Context, chatID int64, 
 func (f *fakeTelegramClient) GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]infra.TelegramUpdate, error) {
 	return nil, nil
 }
+func (f *fakeTelegramClient) SetWebhook(ctx context.Context, webhookURL string, secretToken string) error {
+	return nil
+}
+func (f *fakeTelegramClient) DeleteWebhook(ctx context.Context) error {
+	return nil
+}
 
 type stubOwnerLookup struct {
 	owners map[int64]int64

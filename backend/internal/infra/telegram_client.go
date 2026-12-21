@@ -58,6 +58,8 @@ type TelegramBotClient interface {
 	AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error
 	EditMessageText(ctx context.Context, chatID int64, messageID int64, text string) error
 	GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]TelegramUpdate, error)
+	SetWebhook(ctx context.Context, webhookURL string, secretToken string) error
+	DeleteWebhook(ctx context.Context) error
 }
 
 type HTTPTelegramClient struct {
@@ -172,4 +174,20 @@ func (c *HTTPTelegramClient) GetUpdates(ctx context.Context, offset int64, timeo
 		return nil, err
 	}
 	return updates, nil
+}
+
+func (c *HTTPTelegramClient) SetWebhook(ctx context.Context, webhookURL string, secretToken string) error {
+	payload := map[string]any{
+		"url": webhookURL,
+	}
+	if secretToken != "" {
+		payload["secret_token"] = secretToken
+	}
+	_, err := c.call(ctx, "setWebhook", payload)
+	return err
+}
+
+func (c *HTTPTelegramClient) DeleteWebhook(ctx context.Context) error {
+	_, err := c.call(ctx, "deleteWebhook", map[string]any{})
+	return err
 }
