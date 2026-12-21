@@ -3,8 +3,9 @@
   "version": "1.0.0",
   "description": "EduMatch - Smart Team Builder Platform",
   "scripts": {
-    "build": "npm run build --prefix frontend && cd backend && go build ./cmd/api",
-    "test": "node --test matching/*.test.js",
+    "build": "npm run build --prefix frontend && cd backend && go build -o app ./cmd/api",
+    "test": "node --test matching/*.test.js && cd backend && go test -v ./...",
+    "migrate": "cd backend && go run ./cmd/migrate/main.go",
     "seed": "cd backend && go run ./cmd/seed/main.go"
   },
   "keywords": [],

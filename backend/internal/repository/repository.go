@@ -30,6 +30,7 @@ type ProjectFilter struct {
     OwnerID        int64
     InvolvedUserID int64
     OpenOnly       bool
+    Status         string
 }
 
 type ApplicationRepo interface {
@@ -86,6 +87,7 @@ func NewRepositories(pool *pgxpool.Pool) *Repos {
         Notification:    NewPostgresNotificationRepo(pool),
         ProjectDocument: NewPostgresProjectDocumentRepo(pool),
         SmartMatching:   NewPostgresSmartMatchingRepo(pool),
+        Telegram:        NewPostgresTelegramRepo(pool),
     }
 }
 
@@ -99,4 +101,5 @@ type Repos struct {
     Notification    NotificationRepo
     ProjectDocument ProjectDocumentRepo
     SmartMatching   SmartMatchingRepo
+    Telegram        TelegramRepo
 }

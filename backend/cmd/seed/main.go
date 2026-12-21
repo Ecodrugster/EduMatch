@@ -19,6 +19,8 @@ type skillDef struct {
 type userDef struct {
 	Username     string
 	Email        string
+	Role         string
+	PortfolioURL string
 	Bio          string
 	HoursPerWeek int
 	AvgPeerScore *float64
@@ -93,11 +95,26 @@ func main() {
 
 	fPtr := func(v float64) *float64 { return &v }
 
-	// 2. 28 Students + 1 Demo Author
+	// 2. Curator + Demo Author + 27 Students
 	students := []userDef{
+		{
+			Username:     "curator_admin",
+			Email:        "curator@edumatch.ru",
+			Role:         "curator",
+			PortfolioURL: "https://edumatch.ru/curator",
+			Bio:          "Куратор проектной деятельности и модератор платформы EduMatch.",
+			HoursPerWeek: 20,
+			AvgPeerScore: fPtr(5.0),
+			Skills: []userSkillDef{
+				{"Git", 4, true, "certificate", "Agile & Project Mentoring"},
+				{"UI/UX", 3, true, "portfolio", ""},
+			},
+		},
 		{
 			Username:     "alex_author",
 			Email:        "author@edumatch.ru",
+			Role:         "author",
+			PortfolioURL: "https://github.com/alex_author",
 			Bio:          "Создатель и тимлид образовательных и студенческих стартапов.",
 			HoursPerWeek: 30,
 			AvgPeerScore: fPtr(4.9),
@@ -110,6 +127,8 @@ func main() {
 		{
 			Username:     "ivan_frontend_star",
 			Email:        "ivan.react@edumatch.ru",
+			Role:         "student",
+			PortfolioURL: "https://github.com/ivan/react-portfolio",
 			Bio:          "Опытный фронтендер, пишу на React и TypeScript, побеждал в хакатонах.",
 			HoursPerWeek: 25,
 			AvgPeerScore: fPtr(4.8),
@@ -430,17 +449,28 @@ func main() {
 
 	for _, s := range students {
 		var uid int64
+		role := s.Role
+		if role == "" {
+			role = "student"
+		}
+		skillNames := make([]string, 0, len(s.Skills))
+		for _, sk := range s.Skills {
+			skillNames = append(skillNames, sk.SkillName)
+		}
 		// Create or update user
 		err := pool.QueryRow(ctx, `
-			INSERT INTO users (username, email, password_hash, bio, avg_peer_score, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			INSERT INTO users (username, email, password_hash, role, portfolio_url, skills, bio, avg_peer_score, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (email) DO UPDATE SET
 				username = EXCLUDED.username,
+				role = EXCLUDED.role,
+				portfolio_url = EXCLUDED.portfolio_url,
+				skills = EXCLUDED.skills,
 				bio = EXCLUDED.bio,
 				avg_peer_score = EXCLUDED.avg_peer_score,
 				updated_at = EXCLUDED.updated_at
 			RETURNING id
-		`, s.Username, s.Email, string(hashedPassword), s.Bio, s.AvgPeerScore, now, now).Scan(&uid)
+		`, s.Username, s.Email, string(hashedPassword), role, s.PortfolioURL, skillNames, s.Bio, s.AvgPeerScore, now, now).Scan(&uid)
 		if err != nil {
 			log.Fatalf("failed to insert user %s: %v", s.Username, err)
 		}
@@ -488,11 +518,11 @@ func main() {
 	deadline1 := now.AddDate(0, 2, 0)
 	var proj1ID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO projects (owner_id, title, description, is_open, status, deadline, created_at, updated_at)
-		VALUES ($1, $2, $3, true, 'open', $4, $5, $6)
+		INSERT INTO projects (owner_id, title, description, skills_required, is_open, status, deadline, end_date, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, true, 'open', $5, $5, $6, $7)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id
-	`, authorID, "Сервис аренды", "Платформа для краткосрочной и долгосрочной аренды студенческого оборудования и инвентаря.", deadline1, now, now).Scan(&proj1ID)
+	`, authorID, "Сервис аренды", "Платформа для краткосрочной и долгосрочной аренды студенческого оборудования и инвентаря.", []string{"React", "TypeScript", "Go", "PostgreSQL", "Figma", "UI/UX"}, deadline1, now, now).Scan(&proj1ID)
 	if err != nil {
 		// retrieve if already exists
 		_ = pool.QueryRow(ctx, `SELECT id FROM projects WHERE title = $1 LIMIT 1`, "Сервис аренды").Scan(&proj1ID)
@@ -544,11 +574,11 @@ func main() {
 	deadline2 := now.AddDate(0, 3, 0)
 	var proj2ID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO projects (owner_id, title, description, is_open, status, deadline, created_at, updated_at)
-		VALUES ($1, $2, $3, true, 'open', $4, $5, $6)
+		INSERT INTO projects (owner_id, title, description, skills_required, is_open, status, deadline, end_date, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, true, 'open', $5, $5, $6, $7)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id
-	`, authorID, "Платформа онлайн-курсов", "Интерактивная образовательная система с тестированием и автопроверкой кода.", deadline2, now, now).Scan(&proj2ID)
+	`, authorID, "Платформа онлайн-курсов", "Интерактивная образовательная система с тестированием и автопроверкой кода.", []string{"React", "Node.js", "PostgreSQL", "QA Testing", "Docker", "Linux"}, deadline2, now, now).Scan(&proj2ID)
 	if err != nil {
 		_ = pool.QueryRow(ctx, `SELECT id FROM projects WHERE title = $1 LIMIT 1`, "Платформа онлайн-курсов").Scan(&proj2ID)
 	}
@@ -596,8 +626,10 @@ func main() {
 		fmt.Printf("✓ Project 2 'Платформа онлайн-курсов' seeded with 4 roles (Fullstack, QA, DevOps, PM)\n")
 	}
 
-	fmt.Println("\n🎉 Database successfully seeded with 18 skills, 28 students and 2 projects!")
-	fmt.Println("👉 Demo login: author@edumatch.ru / password: password123")
+	fmt.Println("\n🎉 Database successfully seeded with 18 skills, 29 users (curator, author, 27 students) and 2 projects!")
+	fmt.Println("👉 Author login:  author@edumatch.ru / password123")
+	fmt.Println("👉 Curator login: curator@edumatch.ru / password123")
+	fmt.Println("👉 Student login: ivan.react@edumatch.ru / password123")
 }
 
 func insertReq(ctx context.Context, pool *pgxpool.Pool, roleID, skillID int64, minLevel, weight int) {

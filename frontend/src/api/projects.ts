@@ -1,6 +1,6 @@
 import axiosInstance from './axios';
 
-export const fetchProjects = async (params?: { skills?: string, title?: string }) => {
+export const fetchProjects = async (params?: { skills?: string; title?: string; status?: string }) => {
   const response = await axiosInstance.get('/protected/projects', { params });
   return response.data.projects; // expected array of Project objects
 };

@@ -121,19 +121,26 @@ CREATE TABLE IF NOT EXISTS project_documents (
 	}
 	fmt.Println("✓ Core tables created.")
 
-	// 2. Migration 005
-	migrationFile := "internal/migrations/005_smart_team_builder.up.sql"
-	sqlBytes, err := os.ReadFile(migrationFile)
-	if err != nil {
-		sqlBytes, err = os.ReadFile("backend/" + migrationFile)
+	// 2. Apply ordered SQL migrations (005, 006)
+	migrations := []string{
+		"internal/migrations/005_smart_team_builder.up.sql",
+		"internal/migrations/006_roles_and_telegram_bot.up.sql",
+	}
+
+	for _, migrationFile := range migrations {
+		sqlBytes, err := os.ReadFile(migrationFile)
 		if err != nil {
-			log.Fatalf("failed to read migration file: %v", err)
+			sqlBytes, err = os.ReadFile("backend/" + migrationFile)
+			if err != nil {
+				log.Fatalf("failed to read migration file %s: %v", migrationFile, err)
+			}
 		}
+
+		if _, err := pool.Exec(ctx, string(sqlBytes)); err != nil {
+			log.Fatalf("failed to apply migration %s: %v", migrationFile, err)
+		}
+		fmt.Printf("✓ Applied migration %s\n", migrationFile)
 	}
 
-	if _, err := pool.Exec(ctx, string(sqlBytes)); err != nil {
-		log.Fatalf("failed to apply migration 005: %v", err)
-	}
-
-	fmt.Println("✅ All migrations applied successfully to Neon Postgres!")
+	fmt.Println("✅ All migrations applied successfully to Postgres!")
 }

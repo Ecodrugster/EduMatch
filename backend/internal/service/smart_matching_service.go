@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 
+	"edumatch/config"
 	"edumatch/internal/domain"
 	"edumatch/internal/repository"
 )
@@ -25,21 +26,28 @@ type ScoreWeights struct {
 	Reliability float64
 }
 
+// InviteEventNotifier decouples matching/invite operations from delivery channels (Telegram, in-app).
+type InviteEventNotifier interface {
+	OnInviteCreated(ctx context.Context, invite *domain.Invite)
+	OnInviteResponded(ctx context.Context, invite *domain.Invite, accepted bool)
+}
+
 func DefaultScoreWeights() ScoreWeights {
+	def := config.DefaultMatchingConfig()
 	return ScoreWeights{
-		Skills:      WeightSkills,
-		Time:        WeightTime,
-		Reliability: WeightReliabilty,
+		Skills:      def.WeightSkills,
+		Time:        def.WeightTime,
+		Reliability: def.WeightReliability,
 	}
 }
 
-func normalizeWeights(w ScoreWeights) ScoreWeights {
+func normalizeWeights(w ScoreWeights, fallback ScoreWeights) ScoreWeights {
 	if w.Skills < 0 || w.Time < 0 || w.Reliability < 0 {
-		return DefaultScoreWeights()
+		return fallback
 	}
 	sum := w.Skills + w.Time + w.Reliability
 	if sum <= 0 {
-		return DefaultScoreWeights()
+		return fallback
 	}
 	return ScoreWeights{
 		Skills:      w.Skills / sum,
@@ -49,21 +57,39 @@ func normalizeWeights(w ScoreWeights) ScoreWeights {
 }
 
 type SmartMatchingService struct {
-	repo repository.SmartMatchingRepo
+	repo     repository.SmartMatchingRepo
+	cfg      config.MatchingConfig
+	notifier InviteEventNotifier
 }
 
 func NewSmartMatchingService(repo repository.SmartMatchingRepo) *SmartMatchingService {
-	return &SmartMatchingService{repo: repo}
+	return NewSmartMatchingServiceWithConfig(repo, config.DefaultMatchingConfig())
 }
 
-// ScoreCandidate calculates matching score using default weights (0.6 / 0.2 / 0.2)
+func NewSmartMatchingServiceWithConfig(repo repository.SmartMatchingRepo, cfg config.MatchingConfig) *SmartMatchingService {
+	return &SmartMatchingService{repo: repo, cfg: cfg}
+}
+
+func (s *SmartMatchingService) SetInviteNotifier(n InviteEventNotifier) {
+	s.notifier = n
+}
+
+func (s *SmartMatchingService) defaultWeights() ScoreWeights {
+	return ScoreWeights{
+		Skills:      s.cfg.WeightSkills,
+		Time:        s.cfg.WeightTime,
+		Reliability: s.cfg.WeightReliability,
+	}
+}
+
+// ScoreCandidate calculates matching score using configured default weights.
 func (s *SmartMatchingService) ScoreCandidate(role *domain.ProjectRole, user *domain.User, hoursPerWeek int, userSkills []domain.UserSkill, activeProjects int) domain.Candidate {
-	return s.ScoreCandidateWithWeights(role, user, hoursPerWeek, userSkills, activeProjects, DefaultScoreWeights())
+	return s.ScoreCandidateWithWeights(role, user, hoursPerWeek, userSkills, activeProjects, s.defaultWeights())
 }
 
-// ScoreCandidateWithWeights calculates matching score, parts and detailed explanation reasons with custom weights
+// ScoreCandidateWithWeights calculates matching score, parts and detailed explanation reasons with custom weights.
 func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRole, user *domain.User, hoursPerWeek int, userSkills []domain.UserSkill, activeProjects int, weights ScoreWeights) domain.Candidate {
-	w := normalizeWeights(weights)
+	w := normalizeWeights(weights, s.defaultWeights())
 	var reasons []string
 	var weighted float64
 	var totalWeight float64
@@ -83,7 +109,7 @@ func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRol
 		}
 
 		levelFit := math.Min(float64(us.Level)/float64(req.MinLevel), 1.0)
-		factor := UnverifiedFactor
+		factor := s.cfg.UnverifiedFactor
 		if us.Verified {
 			factor = 1.0
 		}
@@ -112,7 +138,7 @@ func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRol
 		reasons = append(reasons, fmt.Sprintf("− готов %d ч/нед из %d", hoursPerWeek, role.HoursPerWeek))
 	}
 
-	sRel := NewbieReliabilty
+	sRel := s.cfg.NewbieReliability
 	if user.AvgPeerScore != nil && *user.AvgPeerScore > 0 {
 		sRel = *user.AvgPeerScore / 5.0
 		reasons = append(reasons, fmt.Sprintf("+ надёжность %.1f/5", *user.AvgPeerScore))
@@ -122,7 +148,7 @@ func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRol
 
 	finalScore := w.Skills*sSkills + w.Time*sTime + w.Reliability*sRel
 	roundedScore := int(math.Round(finalScore * 100))
-	eligible := roundedScore >= 40 && activeProjects < 2
+	eligible := roundedScore >= s.cfg.MinScoreCutoff && activeProjects < s.cfg.MaxActiveProjects
 
 	return domain.Candidate{
 		UserID:       user.ID,
@@ -140,12 +166,12 @@ func (s *SmartMatchingService) ScoreCandidateWithWeights(role *domain.ProjectRol
 	}
 }
 
-// GetRoleCandidates returns ranked candidates for a specific role using default weights
+// GetRoleCandidates returns ranked candidates for a specific role using default weights.
 func (s *SmartMatchingService) GetRoleCandidates(ctx context.Context, roleID int64) ([]domain.Candidate, error) {
-	return s.GetRoleCandidatesWithWeights(ctx, roleID, DefaultScoreWeights())
+	return s.GetRoleCandidatesWithWeights(ctx, roleID, s.defaultWeights())
 }
 
-// GetRoleCandidatesWithWeights returns ranked candidates for a specific role with custom formula weights
+// GetRoleCandidatesWithWeights returns ranked candidates for a specific role with custom formula weights.
 func (s *SmartMatchingService) GetRoleCandidatesWithWeights(ctx context.Context, roleID int64, weights ScoreWeights) ([]domain.Candidate, error) {
 	role, err := s.repo.GetRoleByID(ctx, roleID)
 	if err != nil {
@@ -180,7 +206,6 @@ func (s *SmartMatchingService) GetRoleCandidatesWithWeights(ctx context.Context,
 		activeCount := activeProjectsMap[u.ID]
 
 		cand := s.ScoreCandidateWithWeights(role, u, hours, uSkills, activeCount, weights)
-		// Cut off score < 40 and active projects >= 2
 		if cand.Eligible {
 			candidates = append(candidates, cand)
 		}
@@ -193,13 +218,20 @@ func (s *SmartMatchingService) GetRoleCandidatesWithWeights(ctx context.Context,
 	return candidates, nil
 }
 
-// BuildTeamVariants builds up to 3 best team combinations using default weights
+// BuildTeamVariants builds up to configured best team combinations using default weights.
 func (s *SmartMatchingService) BuildTeamVariants(ctx context.Context, projectID int64, topN int, variantsCount int) ([]domain.TeamVariant, string, error) {
-	return s.BuildTeamVariantsWithWeights(ctx, projectID, topN, variantsCount, DefaultScoreWeights())
+	return s.BuildTeamVariantsWithWeights(ctx, projectID, topN, variantsCount, s.defaultWeights())
 }
 
-// BuildTeamVariantsWithWeights builds up to 3 best team combinations with custom formula weights
+// BuildTeamVariantsWithWeights builds best team combinations with custom formula weights.
 func (s *SmartMatchingService) BuildTeamVariantsWithWeights(ctx context.Context, projectID int64, topN int, variantsCount int, weights ScoreWeights) ([]domain.TeamVariant, string, error) {
+	if topN <= 0 {
+		topN = s.cfg.TopCandidatesPerRole
+	}
+	if variantsCount <= 0 {
+		variantsCount = s.cfg.TeamVariantsCount
+	}
+
 	roles, err := s.repo.GetProjectRoles(ctx, projectID)
 	if err != nil {
 		return nil, "", err
@@ -216,7 +248,6 @@ func (s *SmartMatchingService) BuildTeamVariantsWithWeights(ctx context.Context,
 
 	var pools []rolePool
 	for _, r := range roles {
-		// If role is already assigned to a team member, candidate pool is just that member with score 100
 		if r.AssignedUser != nil {
 			pools = append(pools, rolePool{
 				RoleID:    r.ID,
@@ -239,7 +270,6 @@ func (s *SmartMatchingService) BuildTeamVariantsWithWeights(ctx context.Context,
 			return nil, "", err
 		}
 		if len(cands) == 0 {
-			// Clear message about unclosed role
 			return nil, fmt.Sprintf("Роль «%s» не закрыта", r.Title), nil
 		}
 
@@ -268,7 +298,7 @@ func (s *SmartMatchingService) BuildTeamVariantsWithWeights(ctx context.Context,
 				}
 			}
 			avg := float64(sum) / float64(len(picked))
-			teamScore := int(math.Round(0.7*avg + 0.3*float64(minScore)))
+			teamScore := int(math.Round(s.cfg.TeamAvgWeight*avg + s.cfg.TeamMinWeight*float64(minScore)))
 
 			membersCopy := make([]domain.TeamMemberCandidate, len(picked))
 			copy(membersCopy, picked)
@@ -335,11 +365,43 @@ func (s *SmartMatchingService) GetProjectRoles(ctx context.Context, projectID in
 }
 
 func (s *SmartMatchingService) CreateInvite(ctx context.Context, inv *domain.Invite) error {
-	return s.repo.CreateInvite(ctx, inv)
+	if err := s.repo.CreateInvite(ctx, inv); err != nil {
+		return err
+	}
+	if s.notifier != nil && inv.Direction == "invite" {
+		if full, err := s.repo.GetInviteByID(ctx, inv.ID); err == nil {
+			s.notifier.OnInviteCreated(ctx, full)
+		}
+	}
+	return nil
 }
 
 func (s *SmartMatchingService) AcceptInvite(ctx context.Context, inviteID int64) error {
-	return s.repo.AcceptInvite(ctx, inviteID)
+	full, _ := s.repo.GetInviteByID(ctx, inviteID)
+	if err := s.repo.AcceptInvite(ctx, inviteID); err != nil {
+		return err
+	}
+	if s.notifier != nil && full != nil {
+		full.Status = "accepted"
+		s.notifier.OnInviteResponded(ctx, full, true)
+	}
+	return nil
+}
+
+func (s *SmartMatchingService) RejectInvite(ctx context.Context, inviteID int64) error {
+	full, _ := s.repo.GetInviteByID(ctx, inviteID)
+	if err := s.repo.RejectInvite(ctx, inviteID); err != nil {
+		return err
+	}
+	if s.notifier != nil && full != nil {
+		full.Status = "rejected"
+		s.notifier.OnInviteResponded(ctx, full, false)
+	}
+	return nil
+}
+
+func (s *SmartMatchingService) GetInviteByID(ctx context.Context, inviteID int64) (*domain.Invite, error) {
+	return s.repo.GetInviteByID(ctx, inviteID)
 }
 
 func (s *SmartMatchingService) ListInvitesByRole(ctx context.Context, roleID int64) ([]domain.Invite, error) {
@@ -370,3 +432,18 @@ func (s *SmartMatchingService) GetUserProfileDetail(ctx context.Context, userID 
 	return s.repo.GetUserProfileDetail(ctx, userID)
 }
 
+func (s *SmartMatchingService) UpsertUserSkill(ctx context.Context, userID int64, in domain.UserSkillInput) (*domain.UserSkill, error) {
+	return s.repo.UpsertUserSkill(ctx, userID, in)
+}
+
+func (s *SmartMatchingService) DeleteUserSkill(ctx context.Context, userID, skillID int64) error {
+	return s.repo.DeleteUserSkill(ctx, userID, skillID)
+}
+
+func (s *SmartMatchingService) UpdateUserAvailabilityAndPortfolio(ctx context.Context, userID int64, hoursPerWeek *int, portfolioURL *string) error {
+	return s.repo.UpdateUserAvailabilityAndPortfolio(ctx, userID, hoursPerWeek, portfolioURL)
+}
+
+func (s *SmartMatchingService) GetCuratorDashboard(ctx context.Context) (*domain.CuratorDashboardData, error) {
+	return s.repo.GetCuratorDashboard(ctx)
+}

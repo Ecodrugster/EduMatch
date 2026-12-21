@@ -1,9 +1,11 @@
 package main
 
 import (
+    "context"
     "log"
     "edumatch/config"
     "edumatch/internal/infra"
+    "edumatch/internal/migrations"
     "edumatch/internal/repository"
     "edumatch/internal/service"
     "edumatch/internal/delivery"
@@ -22,6 +24,9 @@ func main() {
     
     pgPool := infra.InitPostgres(cfg)
     defer pgPool.Close()
+    if err := migrations.ApplyLatest(context.Background(), pgPool); err != nil {
+        log.Printf("⚠️ Auto-migration warning: %v", err)
+    }
     redisClient := infra.InitRedis(cfg)
     defer func() {
         if redisClient != nil {
@@ -41,7 +46,22 @@ func main() {
     taskService := service.NewTaskService(repos.Task)
     notificationService := service.NewNotificationService(repos.Notification)
     projectDocumentService := service.NewProjectDocumentService(repos.ProjectDocument, repos.Member, repos.Project)
-    smartMatchingService := service.NewSmartMatchingService(repos.SmartMatching)
+    smartMatchingService := service.NewSmartMatchingServiceWithConfig(repos.SmartMatching, cfg.Matching)
+    telegramClient := infra.NewHTTPTelegramClient(cfg.Telegram.BotToken)
+    telegramService := service.NewTelegramService(
+        repos.Telegram,
+        repos.SmartMatching,
+        smartMatchingService,
+        repos.Notification,
+        telegramClient,
+        cfg.Telegram,
+        cfg.AppPublicURL,
+    )
+    smartMatchingService.SetInviteNotifier(telegramService)
+
+    bgCtx, bgCancel := context.WithCancel(context.Background())
+    defer bgCancel()
+    telegramService.StartBackgroundWorkers(bgCtx)
 
     hub := ws.NewHub(messageService)
     go hub.Run()
@@ -65,8 +85,9 @@ func main() {
     router.Static("/uploads", "./uploads")
     router.GET("/swagger/*any", swagger.WrapHandler(swaggerFiles.Handler))
     
-    // Smart Team Builder handlers
+    // Smart Team Builder & Telegram Bot handlers
     smartHandler := delivery.NewSmartMatchingHandler(smartMatchingService)
+    telegramHandler := delivery.NewTelegramHandler(telegramService, cfg.Telegram)
     optAuth := delivery.OptionalAuthMiddleware(cfg)
 
     registerSmartRoutes := func(rg *gin.RouterGroup) {
@@ -79,12 +100,28 @@ func main() {
         rg.POST("/roles/:id/invites", smartHandler.CreateInvite)
         rg.GET("/roles/:id/invites", smartHandler.ListInvitesByRole)
         rg.POST("/invites/:id/accept", smartHandler.AcceptInvite)
+        rg.POST("/invites/:id/reject", smartHandler.RejectInvite)
         rg.GET("/invites/my", smartHandler.ListMyInvites)
         rg.GET("/projects/:id/team", smartHandler.GetTeamMembers)
         rg.POST("/projects/:id/complete", smartHandler.CompleteProject)
         rg.POST("/projects/:id/peer-reviews", smartHandler.CreatePeerReview)
         rg.GET("/projects/:id/peer-reviews", smartHandler.ListPeerReviews)
         rg.GET("/users/:id/profile", smartHandler.GetUserProfile)
+        rg.POST("/users/me/skills", smartHandler.UpsertMySkill)
+        rg.DELETE("/users/me/skills/:skillId", smartHandler.DeleteMySkill)
+        rg.PATCH("/users/me/availability", smartHandler.UpdateMyAvailabilityAndPortfolio)
+        rg.GET("/curator/dashboard", smartHandler.GetCuratorDashboard)
+
+        // Telegram Bot endpoints
+        rg.GET("/telegram/status", telegramHandler.GetStatus)
+        rg.POST("/telegram/link", telegramHandler.GenerateLink)
+        rg.DELETE("/telegram/unlink", telegramHandler.Unlink)
+        rg.PATCH("/telegram/preferences", telegramHandler.UpdatePreferences)
+        rg.GET("/telegram/logs", telegramHandler.ListLogs)
+        rg.POST("/telegram/logs/:id/retry", telegramHandler.RetryLog)
+        rg.POST("/telegram/reminders/run", telegramHandler.RunReminders)
+        rg.POST("/telegram/webhook", telegramHandler.Webhook)
+        rg.POST("/telegram/simulate", telegramHandler.SimulateUpdate)
     }
 
     // Register on /api (exact match for Lab 2 API spec)

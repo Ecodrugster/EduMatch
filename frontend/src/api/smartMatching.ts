@@ -7,8 +7,14 @@ import {
   TeamMember,
   PeerReview,
   UserProfileDetail,
+  UserSkill,
   Invite,
   ScoreWeights,
+  TelegramStatus,
+  TelegramLinkResponse,
+  TelegramNotificationLog,
+  TelegramReminderSummary,
+  CuratorDashboardData,
 } from '../types';
 
 export const fetchSkills = async (): Promise<Skill[]> => {
@@ -63,6 +69,11 @@ export const acceptInvite = async (inviteId: number) => {
   return response.data;
 };
 
+export const rejectInvite = async (inviteId: number) => {
+  const response = await axiosInstance.post(`/api/invites/${inviteId}/reject`);
+  return response.data;
+};
+
 export const fetchProjectTeam = async (projectId: number): Promise<TeamMember[]> => {
   const response = await axiosInstance.get(`/api/projects/${projectId}/team`);
   return response.data.members || [];
@@ -73,14 +84,17 @@ export const completeProject = async (projectId: number) => {
   return response.data;
 };
 
-export const submitPeerReview = async (projectId: number, review: {
-  target_id: number;
-  contribution: number;
-  deadlines: number;
-  communication: number;
-  quality: number;
-  comment: string;
-}) => {
+export const submitPeerReview = async (
+  projectId: number,
+  review: {
+    target_id: number;
+    contribution: number;
+    deadlines: number;
+    communication: number;
+    quality: number;
+    comment: string;
+  }
+) => {
   const response = await axiosInstance.post(`/api/projects/${projectId}/peer-reviews`, review);
   return response.data;
 };
@@ -95,3 +109,77 @@ export const fetchUserProfileDetail = async (userId: number): Promise<UserProfil
   return response.data.profile;
 };
 
+export const upsertMySkill = async (input: {
+  skill_id: number;
+  level: number;
+  evidence_type: string;
+  evidence_url: string;
+}): Promise<UserSkill> => {
+  const response = await axiosInstance.post('/api/users/me/skills', input);
+  return response.data.skill;
+};
+
+export const deleteMySkill = async (skillId: number) => {
+  const response = await axiosInstance.delete(`/api/users/me/skills/${skillId}`);
+  return response.data;
+};
+
+export const updateMyAvailabilityAndPortfolio = async (input: {
+  hours_per_week?: number;
+  portfolio_url?: string;
+}) => {
+  const response = await axiosInstance.patch('/api/users/me/availability', input);
+  return response.data;
+};
+
+export const fetchCuratorDashboard = async (): Promise<CuratorDashboardData> => {
+  const response = await axiosInstance.get('/api/curator/dashboard');
+  return response.data.dashboard;
+};
+
+// ---- Telegram Bot API ----
+
+export const fetchTelegramStatus = async (): Promise<TelegramStatus> => {
+  const response = await axiosInstance.get('/api/telegram/status');
+  return response.data.status;
+};
+
+export const generateTelegramLink = async (): Promise<TelegramLinkResponse> => {
+  const response = await axiosInstance.post('/api/telegram/link');
+  return response.data;
+};
+
+export const unlinkTelegram = async () => {
+  const response = await axiosInstance.delete('/api/telegram/unlink');
+  return response.data;
+};
+
+export const updateTelegramPreferences = async (enabled: boolean) => {
+  const response = await axiosInstance.patch('/api/telegram/preferences', { enabled });
+  return response.data;
+};
+
+export const fetchTelegramLogs = async (all = false): Promise<TelegramNotificationLog[]> => {
+  const response = await axiosInstance.get('/api/telegram/logs', { params: all ? { all: 'true' } : undefined });
+  return response.data.logs || [];
+};
+
+export const retryTelegramLog = async (logId: number): Promise<TelegramNotificationLog> => {
+  const response = await axiosInstance.post(`/api/telegram/logs/${logId}/retry`);
+  return response.data.log;
+};
+
+export const runTelegramReminders = async (): Promise<TelegramReminderSummary> => {
+  const response = await axiosInstance.post('/api/telegram/reminders/run');
+  return response.data.summary;
+};
+
+export const simulateTelegramUpdate = async (payload: {
+  command?: string;
+  callback_data?: string;
+  chat_id?: number;
+  username?: string;
+}): Promise<{ reply: string; chat_id: number }> => {
+  const response = await axiosInstance.post('/api/telegram/simulate', payload);
+  return response.data;
+};

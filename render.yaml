@@ -19,3 +19,13 @@ services:
         value: 60
       - key: REFRESH_EXPIRY_DAYS
         value: 7
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      - key: TELEGRAM_POLLING_ENABLED
+        value: "false"

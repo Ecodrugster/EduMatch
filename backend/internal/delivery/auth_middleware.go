@@ -1,65 +1,72 @@
 package delivery
 
 import (
-    "net/http"
-    "strconv"
-    "strings"
-    "github.com/gin-gonic/gin"
-    "edumatch/config"
-    "edumatch/pkg/jwt_util"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"edumatch/config"
+	"edumatch/pkg/jwt_util"
+	"github.com/gin-gonic/gin"
 )
 
-// AuthMiddleware
-func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
-    return func(c *gin.Context) {
-        var token string
-        authHeader := c.GetHeader("Authorization")
-        if authHeader != "" {
-            parts := strings.SplitN(authHeader, " ", 2)
-            if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
-                token = strings.TrimSpace(parts[1])
-            }
-        }
-        
-        // Fallback for WebSockets where Authorization 
-        if token == "" {
-            token = c.Query("token")
-        }
-
-        if token == "" {
-            c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authorization missing"})
-            return
-        }
-        userID, err := jwt_util.ValidateAccessToken(cfg, token)
-        if err != nil {
-            c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token", "details": err.Error()})
-            return
-        }
-        // Store userID
-        c.Set("userID", strconv.FormatInt(userID, 10))
-        c.Next()
-    }
+func extractBearerToken(c *gin.Context) string {
+	authHeader := c.GetHeader("Authorization")
+	if authHeader != "" {
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return c.Query("token")
 }
 
-// OptionalAuthMiddleware populates userID if token is provided, without blocking unauthenticated requests
+// AuthMiddleware validates JWT and populates userID and userRole in Gin context.
+func AuthMiddleware(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token := extractBearerToken(c)
+		if token == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Требуется авторизация"})
+			return
+		}
+		userID, role, err := jwt_util.ValidateAccessTokenClaims(cfg, token)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Недействительный или истекший токен", "details": err.Error()})
+			return
+		}
+		c.Set("userID", strconv.FormatInt(userID, 10))
+		c.Set("userRole", role)
+		c.Next()
+	}
+}
+
+// OptionalAuthMiddleware populates userID and userRole if a valid token is provided.
 func OptionalAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
-    return func(c *gin.Context) {
-        var token string
-        authHeader := c.GetHeader("Authorization")
-        if authHeader != "" {
-            parts := strings.SplitN(authHeader, " ", 2)
-            if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
-                token = strings.TrimSpace(parts[1])
-            }
-        }
-        if token == "" {
-            token = c.Query("token")
-        }
-        if token != "" {
-            if userID, err := jwt_util.ValidateAccessToken(cfg, token); err == nil {
-                c.Set("userID", strconv.FormatInt(userID, 10))
-            }
-        }
-        c.Next()
-    }
+	return func(c *gin.Context) {
+		token := extractBearerToken(c)
+		if token != "" {
+			if userID, role, err := jwt_util.ValidateAccessTokenClaims(cfg, token); err == nil {
+				c.Set("userID", strconv.FormatInt(userID, 10))
+				c.Set("userRole", role)
+			}
+		}
+		c.Next()
+	}
+}
+
+// RequireRoles ensures the authenticated user has one of the allowed roles.
+func RequireRoles(allowed ...string) gin.HandlerFunc {
+	allowedSet := make(map[string]bool, len(allowed))
+	for _, r := range allowed {
+		allowedSet[r] = true
+	}
+	return func(c *gin.Context) {
+		roleVal, exists := c.Get("userRole")
+		role, _ := roleVal.(string)
+		if !exists || !allowedSet[role] {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Недостаточно прав для выполнения этого действия"})
+			return
+		}
+		c.Next()
+	}
 }
