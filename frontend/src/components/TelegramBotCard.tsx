@@ -11,6 +11,7 @@ import {
 } from '../api/smartMatching';
 import { TelegramStatus, TelegramLinkResponse, TelegramNotificationLog, Invite } from '../types';
 import { useToast } from './ToastProvider';
+import { useAuth } from '../context/AuthContext';
 import { Send, Link2, Bell, BellOff, RefreshCw, Unlink, Terminal, Copy, CheckCircle2, XCircle, Clock } from 'lucide-react';
 
 interface TelegramBotCardProps {
@@ -19,19 +20,24 @@ interface TelegramBotCardProps {
 
 export const TelegramBotCard: React.FC<TelegramBotCardProps> = ({ pendingInvites = [] }) => {
   const { addToast } = useToast();
+  const { userId, accessToken } = useAuth();
   const queryClient = useQueryClient();
   const [linkData, setLinkData] = useState<TelegramLinkResponse | null>(null);
   const [botConsoleOutput, setBotConsoleOutput] = useState<string[]>([]);
   const [showConsole, setShowConsole] = useState(false);
 
-  const { data: status, isLoading } = useQuery<TelegramStatus>({
-    queryKey: ['telegramStatus'],
+  const { data: status, isLoading, isError, refetch: refetchStatus } = useQuery<TelegramStatus>({
+    queryKey: ['telegramStatus', userId],
     queryFn: fetchTelegramStatus,
+    enabled: Boolean(userId && accessToken),
+    retry: 1,
   });
 
   const { data: logs = [], refetch: refetchLogs } = useQuery<TelegramNotificationLog[]>({
-    queryKey: ['telegramLogs'],
+    queryKey: ['telegramLogs', userId],
     queryFn: () => fetchTelegramLogs(false),
+    enabled: Boolean(userId && accessToken),
+    retry: 1,
   });
 
   const linkMutation = useMutation({
@@ -104,8 +110,6 @@ export const TelegramBotCard: React.FC<TelegramBotCardProps> = ({ pendingInvites
     addToast('Ссылка скопирована в буфер обмена', 'success');
   };
 
-  if (isLoading) return null;
-
   const statusBadge = (st: TelegramNotificationLog['status']) => {
     switch (st) {
       case 'sent':
@@ -166,7 +170,22 @@ export const TelegramBotCard: React.FC<TelegramBotCardProps> = ({ pendingInvites
       <div className="p-4 rounded-xl border border-sky-200/70 dark:border-sky-900/60 bg-sky-50/40 dark:bg-sky-950/20 flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs">
-            {status?.linked ? (
+            {isLoading ? (
+              <span className="text-slate-500 dark:text-slate-400">Проверяем статус привязки Telegram...</span>
+            ) : isError ? (
+              <div className="flex flex-col gap-1">
+                <span className="font-bold text-amber-700 dark:text-amber-300">
+                  Не удалось загрузить статус Telegram с сервера
+                </span>
+                <button
+                  type="button"
+                  onClick={() => refetchStatus()}
+                  className="text-left text-xs font-semibold text-sky-600 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                >
+                  Попробовать снова
+                </button>
+              </div>
+            ) : status?.linked ? (
               <div className="flex flex-col gap-0.5">
                 <span className="font-bold text-emerald-700 dark:text-emerald-300">
                   ✓ Привязан к Telegram {status.telegram_username ? `@${status.telegram_username}` : ''} (chat_id: {status.telegram_chat_id})

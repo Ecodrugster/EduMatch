@@ -36,9 +36,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     axiosInstance.post('/auth/refresh', { refresh_token: rToken })
       .then(res => {
-        setAccessToken(res.data.access_token);
+        const token = res.data.access_token;
+        axiosInstance.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+        setAccessToken(token);
       })
       .catch(() => {
+        delete axiosInstance.defaults.headers.common['Authorization'];
         setAccessToken(null);
         localStorage.removeItem('refresh_token');
       })
@@ -61,11 +64,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const login = async (email: string, password: string) => {
     const response = await axiosInstance.post('/auth/login', { email, password });
-    setAccessToken(response.data.access_token);
+    const token = response.data.access_token;
+    axiosInstance.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    setAccessToken(token);
     localStorage.setItem('refresh_token', response.data.refresh_token);
   };
 
   const logout = () => {
+    delete axiosInstance.defaults.headers.common['Authorization'];
     setAccessToken(null);
     setUserId(null);
     setUserRole(null);
@@ -95,6 +101,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           try {
             const refreshRes = await axiosInstance.post('/auth/refresh', { refresh_token: rToken });
             const newAccess = refreshRes.data.access_token;
+            axiosInstance.defaults.headers.common['Authorization'] = `Bearer ${newAccess}`;
             setAccessToken(newAccess);
             // retry original request
             if (err.config.headers) {
